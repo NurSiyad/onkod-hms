@@ -1,0 +1,41 @@
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    <IfModule mod_negotiation.c>
+        Options -MultiViews -Indexes
+    </IfModule>
+
+    RewriteEngine On
+
+    # Handle Authorization Header
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Handle X-XSRF-Token Header
+    RewriteCond %{HTTP:x-xsrf-token} .
+    RewriteRule .* - [E=HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}]
+
+    # 1. Serve compiled static assets directly from public/ (physical files — no PHP needed)
+    RewriteRule ^(assets/(?:bootstrap|datatables|fontawesome|fonts|vendor)|favicon\.ico|robots\.txt)(.*)$ public/$1$2 [L]
+
+    # 2. Route ALL storage/ requests through index.php (do NOT rewrite to public/storage/).
+    #
+    #    WHY: There is no public/storage/ symlink. Previously the rule
+    #    "^storage(.*)$ public/storage$1 [L]" rewrote these requests to
+    #    public/storage/... which doesn't exist. Apache then ran public/index.php
+    #    with SCRIPT_NAME=.../public/index.php but REQUEST_URI=.../storage/...
+    #    causing a base-URL mismatch that broke Laravel's storage.public route.
+    #
+    #    With this rule, storage/ requests go to index.php with a consistent
+    #    SCRIPT_NAME=.../hms-app/index.php so getBaseUrl() and getPathInfo()
+    #    are both computed correctly and the built-in storage/{path} route matches.
+    #
+    #    Security: routing through Laravel means only storage/app/public/ files
+    #    are ever served — framework sessions, logs, etc. are never exposed.
+    RewriteRule ^storage/ index.php [L]
+
+    # 3. Forward all other application routes to root index.php
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.php [L]
+</IfModule>

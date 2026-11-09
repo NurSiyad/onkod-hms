@@ -1,0 +1,381 @@
+stacks.
+         Initializes every .select2 element that has NOT already been
+         initialized by a page-level block.
+    ============================================================ -->
+    <script>
+    (function() {
+        function initGlobalSelect2() {
+            if (typeof jQuery === 'undefined' || !jQuery.fn.select2) return;
+            jQuery('.select2').each(function() {
+                // Skip if already initialized by a page-level script
+                if (jQuery(this).hasClass('select2-hidden-accessible')) return;
+                jQuery(this).select2({
+                    theme: 'bootstrap-5',
+                    width: '100%',
+                    dropdownParent: jQuery(this).closest('.modal').length
+                        ? jQuery(this).closest('.modal')
+                        : jQuery(document.body)
+                });
+            });
+        }
+        // Run after DOM is fully ready
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initGlobalSelect2);
+        } else {
+            initGlobalSelect2();
+        }
+        // Also expose for re-init after dynamic content (modals, AJAX)
+        window.hmsInitSelect2 = initGlobalSelect2;
+    })();
+    </script>
+
+    <!-- ============================================================
+         THEME TOGGLE SCRIPT
+    ============================================================ -->
+        <script>
+    (function() {
+        var btn  = document.getElementById('themeToggleBtn');
+        var icon = document.getElementById('themeIcon');
+        var lbl  = document.getElementById('themeLabel');
+        if (!btn) return;
+
+        function applyTheme(theme) {
+            if (theme === 'dark') {
+                document.documentElement.setAttribute('data-theme', 'dark');
+                if (icon) { icon.className = 'fa-solid fa-sun me-1'; }
+                if (lbl)  { lbl.textContent = 'Light'; }
+            } else {
+                document.documentElement.removeAttribute('data-theme');
+                if (icon) { icon.className = 'fa-solid fa-moon me-1'; }
+                if (lbl)  { lbl.textContent = 'Dark'; }
+            }
+            localStorage.setItem('hms_theme', theme);
+        }
+
+        btn.addEventListener('click', function() {
+            var current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+            var next    = current === 'dark' ? 'light' : 'dark';
+            applyTheme(next);
+
+            // Persist to database via AJAX
+            fetch('http://localhost/theme/toggle', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+                },
+                body: JSON.stringify({ theme: next })
+            }).catch(function(err) {
+                console.warn('Theme save failed:', err);
+            });
+        });
+    })();
+    </script>
+
+    <!-- ============================================================
+         MOBILE SIDEBAR TOGGLE SCRIPT
+    ============================================================ -->
+    <script>
+    (function() {
+        var toggleBtn  = document.getElementById('sidebarToggleBtn');
+        var sidebar    = document.getElementById('sidebarMenu');
+        var overlay    = document.getElementById('sidebarOverlay');
+        if (!toggleBtn || !sidebar) return;
+
+        function openSidebar() {
+            sidebar.classList.add('sidebar-open');
+            overlay.classList.add('show');
+            document.body.style.overflow = 'hidden';
+        }
+        function closeSidebar() {
+            sidebar.classList.remove('sidebar-open');
+            overlay.classList.remove('show');
+            document.body.style.overflow = '';
+        }
+        function toggleSidebar() {
+            if (sidebar.classList.contains('sidebar-open')) {
+                closeSidebar();
+            } else {
+                openSidebar();
+            }
+        }
+
+        toggleBtn.addEventListener('click', toggleSidebar);
+
+        // Close when overlay is clicked
+        if (overlay) {
+            overlay.addEventListener('click', closeSidebar);
+        }
+
+        // Close sidebar when a nav link is clicked (mobile navigation)
+        sidebar.querySelectorAll('a.nav-link:not([data-bs-toggle])').forEach(function(link) {
+            link.addEventListener('click', function() {
+                if (window.innerWidth < 768) {
+                    closeSidebar();
+                }
+            });
+        });
+
+        // Close sidebar on window resize to desktop
+        window.addEventListener('resize', function() {
+            if (window.innerWidth >= 768) {
+                closeSidebar();
+            }
+        });
+    })();
+    </script>
+
+    <!-- Print Media Stylesheet: Ensures clean report-only print output & proper page margins -->
+    <style>
+    @media print {
+        /* 1. Theme Color Reset (Ensure white background & dark text for print) */
+        [data-theme="dark"] body,
+        [data-theme="dark"] .card,
+        [data-theme="dark"] .table,
+        [data-theme="dark"] .table thead th,
+        [data-theme="dark"] .table td,
+        [data-theme="dark"] .table th,
+        [data-theme="dark"] .modal-content,
+        [data-theme="dark"] .form-control {
+            background-color: #fff !important;
+            color: #000 !important;
+            border-color: #dee2e6 !important;
+        }
+
+        /* 2. Hide Non-Report UI Elements (Navigation, Sidebar, Buttons, System UI) */
+        #sidebarMenu,
+        #sidebarOverlay,
+        .sidebar,
+        #app > nav,
+        .navbar,
+        .navbar-custom,
+        .hms-footer,
+        footer.hms-footer,
+        #globalSystemFooter,
+        .d-print-none,
+        .no-print,
+        .non-printable,
+        .hide-on-print,
+        .pdf-only-hide,
+        .btn,
+        .btn-group,
+        .dropdown,
+        .dropdown-menu,
+        .pagination,
+        .page-item,
+        .page-link,
+        .dataTables_filter,
+        .dataTables_length,
+        .dataTables_paginate,
+        .dataTables_info,
+        .dt-buttons,
+        .breadcrumb,
+        .alert,
+        .modal,
+        .modal-backdrop,
+        .offcanvas,
+        .btn-close,
+        th.action-column,
+        td.action-column,
+        .action-btns,
+        .btn-action {
+            display: none !important;
+        }
+
+        /* 3. Standard Page Setup & Margins — size driven by print_paper_size setting */
+        @page {
+            size: A4 portrait;
+            margin: 12mm 12mm 15mm 12mm;
+        }
+
+        body, html {
+            background: #fff !important;
+            color: #000 !important;
+            font-size: 11px !important;
+            line-height: 1.4 !important;
+            width: 100% !important;
+            height: auto !important;
+            overflow: visible !important;
+        }
+
+        /* 4. Layout Container Width & Margin Reset (Removes sidebar offset so report uses 100% page width) */
+        #app,
+        #app > main,
+        #app > main > .container-fluid,
+        #app > main > .container-fluid > .row,
+        main.col-md-9,
+        main.col-lg-10,
+        main.ms-sm-auto,
+        .col-md-9,
+        .col-lg-10,
+        .ms-sm-auto {
+            width: 100% !important;
+            max-width: 100% !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            flex: 0 0 100% !important;
+            float: none !important;
+            box-shadow: none !important;
+            border: none !important;
+            background: transparent !important;
+        }
+
+        /* 5. Cards & Section Formatting */
+        .card {
+            box-shadow: none !important;
+            border: none !important;
+            background: transparent !important;
+            margin-bottom: 0 !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+        }
+
+        .card-header, .card-footer {
+            background: transparent !important;
+            border: none !important;
+        }
+
+        .card-body {
+            padding: 0 !important;
+        }
+
+        /* 6. Table Formatting & Overflow Scrollbar Fixes */
+        .table-responsive {
+            overflow: visible !important;
+            display: block !important;
+            width: 100% !important;
+        }
+
+        table {
+            width: 100% !important;
+            border-collapse: collapse !important;
+            margin-bottom: 1rem !important;
+        }
+
+        table thead {
+            display: table-header-group !important;
+        }
+
+        table tfoot {
+            display: table-footer-group !important;
+        }
+
+        table tr {
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+        }
+
+        table th, table td {
+            color: #000 !important;
+            border-color: #dee2e6 !important;
+        }
+
+        table th {
+            background-color: #f8f9fa !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+
+        /* 7. Typography & Headings */
+        h1, h2, h3, h4, h5, h6 {
+            color: #000 !important;
+            page-break-after: avoid !important;
+            break-after: avoid !important;
+        }
+
+        .report-section {
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+        }
+    }
+    </style>
+    <!-- ============================================================
+         CLIENT-SIDE ACTIVITY HEARTBEAT & IDLE DETECTOR
+         Tracks actual user interactions (clicks, keyboard, scroll, AJAX).
+         - While active: pings server every 60 s (throttled) to stay Online.
+         - After 5 min of inactivity: periodic pings pause → server marks Idle.
+         - On ANY interaction while idle: throttle clears and ping fires
+           immediately → server marks Online within seconds.
+         - On tab visibility regained after idle: also pings immediately.
+    ============================================================ -->
+    <script>
+    (function() {
+        var PING_URL      = 'http://localhost/api/ping';
+        var IDLE_TIMEOUT  = 300000; // 5 min — must match presenceStatus() server threshold
+        var PING_INTERVAL = 60000;  // max 1 ping per minute while active (prevent DB hammering)
+        var CHECK_INTERVAL = 15000; // periodic check cadence
+
+        var lastActivity = Date.now();
+        var lastPing     = 0;
+
+        function ping() {
+            var now = Date.now();
+            if (now - lastPing < PING_INTERVAL) return; // throttle
+            lastPing = now;
+
+            fetch(PING_URL, {
+                method: 'GET',
+                headers: { 'Accept': 'application/json' },
+                credentials: 'same-origin',
+                cache: 'no-store'
+            }).then(function() {
+                if (typeof window.updatePresence === 'function') {
+                    window.updatePresence();
+                }
+            }).catch(function() {}); // silently ignore network errors
+        }
+
+        function forcePing() {
+            // Bypass throttle entirely — used when returning from idle
+            lastPing = 0;
+            ping();
+        }
+
+        function recordActivity() {
+            var now = Date.now();
+            var wasIdle = (now - lastActivity >= IDLE_TIMEOUT);
+            lastActivity = now;
+
+            if (wasIdle) {
+                // User was genuinely idle (> 5 min). Force an immediate ping
+                // so the server registers activity without waiting up to 60 s.
+                forcePing();
+            } else {
+                ping(); // normal throttled ping
+            }
+        }
+
+        // Attach to all meaningful human DOM interaction events (clicks, keypresses, touches, scrolling)
+        ['mousedown', 'keydown', 'touchstart', 'scroll', 'click'].forEach(function(evt) {
+            document.addEventListener(evt, recordActivity, { passive: true });
+        });
+
+        // When user switches back to this tab after being away, ping immediately if idle
+        document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState === 'visible') {
+                var now = Date.now();
+                var wasIdle = (now - lastActivity >= IDLE_TIMEOUT);
+                lastActivity = now;
+                if (wasIdle) {
+                    forcePing();
+                } else {
+                    ping();
+                }
+            }
+        });
+
+        // Periodic background check — only pings when user is genuinely active
+        setInterval(function() {
+            var now    = Date.now();
+            var isIdle = (now - lastActivity >= IDLE_TIMEOUT);
+            if (!isIdle && document.visibilityState !== 'hidden') {
+                ping();
+            }
+        }, CHECK_INTERVAL);
+
+        // Immediate ping on page load (covers every navigation)
+        ping();
+    })();
+    </script>
+    </body>
+</html>
