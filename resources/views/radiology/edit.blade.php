@@ -39,14 +39,26 @@
                     <!-- Requesting Doctor -->
                     <div class="col-md-6">
                         <label for="staff_id" class="form-label fw-semibold">Requesting Doctor</label>
-                        <select name="staff_id" id="staff_id" class="form-select select2">
-                            <option value="">Self / External Referral</option>
-                            @foreach($doctors as $doctor)
-                                <option value="{{ $doctor->id }}" {{ old('staff_id', $radiology->staff_id) == $doctor->id ? 'selected' : '' }}>
-                                    Dr. {{ $doctor->first_name }} {{ $doctor->last_name }} ({{ $doctor->specialization ?? 'Medical Officer' }})
-                                </option>
-                            @endforeach
-                        </select>
+                        @if(auth()->user()->isDoctor() && !auth()->user()->isAdmin())
+                            <select id="staff_id" class="form-select bg-light" disabled>
+                                <option value="">Self / External Referral</option>
+                                @foreach($doctors as $doctor)
+                                    <option value="{{ $doctor->id }}" {{ $radiology->staff_id == $doctor->id ? 'selected' : '' }}>
+                                        Dr. {{ $doctor->first_name }} {{ $doctor->last_name }} ({{ $doctor->specialization ?? 'Medical Officer' }})
+                                    </option>
+                                @endforeach
+                            </select>
+                            <input type="hidden" name="staff_id" value="{{ $radiology->staff_id }}">
+                        @else
+                            <select name="staff_id" id="staff_id" class="form-select select2">
+                                <option value="">Self / External Referral</option>
+                                @foreach($doctors as $doctor)
+                                    <option value="{{ $doctor->id }}" {{ old('staff_id', $radiology->staff_id) == $doctor->id ? 'selected' : '' }}>
+                                        Dr. {{ $doctor->first_name }} {{ $doctor->last_name }} ({{ $doctor->specialization ?? 'Medical Officer' }})
+                                    </option>
+                                @endforeach
+                            </select>
+                        @endif
                     </div>
 
                     <!-- Service Type -->
@@ -54,7 +66,7 @@
                         <label for="service_type" class="form-label fw-semibold">Service Type <span class="text-danger">*</span></label>
                         <select name="service_type" id="service_type" class="form-select" required>
                             @foreach($serviceTypes as $type)
-                                <option value="{{ $type->code }}" {{ old('service_type', $radiology->service_type) == $type->code ? 'selected' : '' }}>{{ $type->name }}</option>
+                                <option value="{{ $type->code }}" data-price="{{ number_format((float) ($type->price ?? 0), 2, '.', '') }}" {{ old('service_type', $radiology->service_type) == $type->code ? 'selected' : '' }}>{{ $type->name }}</option>
                             @endforeach
                         </select>
                     </div>
@@ -87,11 +99,22 @@
                     </div>
 
                     <!-- Cost -->
+                    @if(!auth()->user()->isDoctor() && !auth()->user()->isRadiologyTechnician())
+                    @php
+                        $selectedTypeObj = $serviceTypes->firstWhere('code', old('service_type', $radiology->service_type));
+                        $prefillCostVal = ($radiology->bill_id === null && (float) $radiology->cost <= 0 && $selectedTypeObj && (float) ($selectedTypeObj->price ?? 0) > 0)
+                            ? number_format((float) $selectedTypeObj->price, 2, '.', '')
+                            : $radiology->cost;
+                    @endphp
                     <div class="col-md-6">
                         <label for="cost" class="form-label fw-semibold">Cost ($)</label>
-                        <input type="number" step="0.01" name="cost" id="cost" class="form-control" 
-                               value="{{ old('cost', $radiology->cost) }}">
+                        <input type="number" step="0.01" min="0" name="cost" id="cost" class="form-control" 
+                               value="{{ old('cost', $prefillCostVal) }}" {{ $radiology->bill_id ? 'readonly' : '' }}>
+                        @if($radiology->bill_id)
+                            <small class="text-muted">Linked to an existing bill; stored cost is preserved.</small>
+                        @endif
                     </div>
+                    @endif
 
                     <!-- Request Status (Read-only) -->
                     <div class="col-md-6">
@@ -106,6 +129,13 @@
                         <small class="text-muted">Request status is managed automatically by radiology workflow actions.</small>
                     </div>
 
+                    <!-- Clinical Notes -->
+                    <div class="col-12">
+                        <label for="clinical_notes" class="form-label fw-semibold">Clinical Notes</label>
+                        <textarea name="clinical_notes" id="clinical_notes" class="form-control" rows="3">{{ old('clinical_notes', $radiology->clinical_notes) }}</textarea>
+                    </div>
+
+                    @if(!auth()->user()->isReceptionist() || auth()->user()->isAdmin())
                     <!-- Report File -->
                     <div class="col-md-6">
                         <label for="report_file" class="form-label fw-semibold">Report File / Attachment</label>
@@ -113,12 +143,6 @@
                         @if($radiology->report_file)
                             <div class="form-text text-muted small mt-1">Current file: <a href="{{ asset('storage/' . $radiology->report_file) }}" target="_blank">Download file</a></div>
                         @endif
-                    </div>
-
-                    <!-- Clinical Notes -->
-                    <div class="col-12">
-                        <label for="clinical_notes" class="form-label fw-semibold">Clinical Notes</label>
-                        <textarea name="clinical_notes" id="clinical_notes" class="form-control" rows="3">{{ old('clinical_notes', $radiology->clinical_notes) }}</textarea>
                     </div>
 
                     <!-- Findings -->
@@ -150,6 +174,7 @@
                         <label for="result_notes" class="form-label fw-semibold">Notes</label>
                         <textarea name="result_notes" id="result_notes" class="form-control" rows="3" placeholder="Any additional notes...">{{ old('result_notes', $radiology->result_notes) }}</textarea>
                     </div>
+                    @endif
                 </div>
 
                 <div class="d-flex justify-content-end gap-2 mt-4">
@@ -170,6 +195,20 @@ $(document).ready(function() {
     $('.select2').select2({
         theme: 'bootstrap-5',
         width: '100%'
+    });
+
+    const hasBill = {{ $radiology->bill_id ? 'true' : 'false' }};
+    const originalStoredCost = {{ (float) $radiology->cost }};
+    $('#service_type').on('change', function() {
+        const costInput = $('#cost');
+        if (!costInput.length || hasBill || originalStoredCost > 0) return;
+        const currentCost = parseFloat(costInput.val()) || 0;
+        if (currentCost <= 0) {
+            const typePrice = parseFloat($(this).find('option:selected').attr('data-price') || 0);
+            if (typePrice > 0) {
+                costInput.val(typePrice.toFixed(2));
+            }
+        }
     });
 });
 </script>

@@ -49,7 +49,7 @@ class CustomReportController extends Controller
         if (!auth()->user()->hasPermission('finance.custom_report.view')) abort(403);
 
         $accounts    = Account::withoutGlobalScope('payment_methods_only')
-            ->where('is_active', true)->orderBy('code')->get();
+            ->orderBy('code')->get();
         $costCenters = CostCenter::where('is_active', true)->orderBy('name')->get();
         $fiscalYears = ErpFiscalYear::orderByDesc('start_date')->get();
         $departments = Department::orderBy('name')->get();

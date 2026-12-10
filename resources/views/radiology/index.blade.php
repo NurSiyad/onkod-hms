@@ -27,6 +27,18 @@
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
     @endif
+    @if(session('error'))
+        <div class="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
+            <i class="fa-solid fa-triangle-exclamation me-2"></i> {{ session('error') }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    @endif
+    @if(session('info'))
+        <div class="alert alert-info alert-dismissible fade show shadow-sm" role="alert">
+            <i class="fa-solid fa-circle-info me-2"></i> {{ session('info') }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    @endif
 
     <!-- Stats Cards -->
     <div class="row g-3 mb-4">
@@ -175,7 +187,7 @@
                                         @if(auth()->user()->hasPermission('radiology.payment_status'))
                                         <th>Payment</th>
                                         @endif
-                                        @if(auth()->user()->canShowAnyAction('radiology.complete', 'radiology.view', 'radiology.edit', 'radiology.delete'))
+                                        @if(auth()->user()->isReceptionist() || auth()->user()->isAdmin() || auth()->user()->isRootAdmin() || auth()->user()->isRadiologyTechnician() || auth()->user()->canShowAnyAction('radiology.complete', 'radiology.view', 'radiology.edit', 'radiology.delete'))
                                         <th class="text-end pe-4">Actions</th>
                                         @endif
                                     </tr>
@@ -185,10 +197,15 @@
                                     <tr>
                                         <td class="ps-4 fw-bold text-primary">{{ $req->request_number }}</td>
                                         <td>
+                                            @if($req->patient)
                                             <a href="{{ route('patients.show', $req->patient_id) }}" class="text-decoration-none text-dark fw-semibold">
                                                 {{ $req->patient->first_name }} {{ $req->patient->last_name }}
                                             </a>
                                             <span class="d-block text-muted small">PT-{{ str_pad($req->patient->id, 5, '0', STR_PAD_LEFT) }}</span>
+                                            @else
+                                            <span class="text-muted fw-semibold">Unknown Patient</span>
+                                            <span class="d-block text-muted small">PT-{{ str_pad($req->patient_id ?? 0, 5, '0', STR_PAD_LEFT) }}</span>
+                                            @endif
                                         </td>
                                         <td>
                                             <span class="badge {{ $req->service_type == 'xray' ? 'bg-secondary' : ($req->service_type == 'ultrasound' ? 'bg-info text-dark' : ($req->service_type == 'ct_scan' ? 'bg-primary' : ($req->service_type == 'mri' ? 'bg-danger' : ($req->service_type == 'ecg' ? 'bg-success' : ($req->service_type == 'echo' ? 'bg-warning text-dark' : 'bg-dark'))))) }}">
@@ -212,7 +229,9 @@
                                         </td>
                                         <td>{{ \Carbon\Carbon::parse($req->request_date)->format('Y-m-d') }}</td>
                                         <td id="status-badge-{{ $req->id }}">
-                                            @if($req->status == 'pending')
+                                            @if(!$req->is_released)
+                                                <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary"><i class="fa-solid fa-lock me-1"></i> Waiting Release</span>
+                                            @elseif($req->status == 'pending')
                                                 <span class="badge bg-warning bg-opacity-10 text-warning border border-warning"><i class="fa-solid fa-hourglass-half me-1"></i> Pending</span>
                                             @elseif($req->status == 'in_progress')
                                                 <span class="badge bg-info bg-opacity-10 text-info border border-info"><i class="fa-solid fa-spinner fa-spin me-1"></i> In Progress</span>
@@ -238,11 +257,26 @@
                                             @endif
                                         </td>
                                         @endif
-                                        @if(auth()->user()->canShowAnyAction('radiology.complete', 'radiology.view', 'radiology.edit', 'radiology.delete'))
+                                        @if(auth()->user()->isReceptionist() || auth()->user()->isAdmin() || auth()->user()->isRootAdmin() || auth()->user()->isRadiologyTechnician() || auth()->user()->canShowAnyAction('radiology.complete', 'radiology.view', 'radiology.edit', 'radiology.delete'))
                                         <td class="text-end pe-4" id="actions-row-{{ $req->id }}">
+                                            @php
+                                                $canReleaseRadiology = auth()->user()->isRootAdmin()
+                                                    || auth()->user()->isAdmin()
+                                                    || (auth()->user()->isReceptionist() && !auth()->user()->isDoctor() && !auth()->user()->isRadiologyTechnician());
+                                            @endphp
                                             <div class="d-inline-flex gap-1">
+                                                @if(!$req->is_released)
+                                                    @if($req->bill_id && $canReleaseRadiology)
+                                                    <form action="{{ route('radiology.release', $req->id) }}" method="POST" class="d-inline release-rad-form me-1">
+                                                        @csrf
+                                                        <button type="button" class="btn btn-sm btn-success text-white shadow-sm release-rad-btn" data-request-number="{{ $req->request_number }}" title="Release to Radiology"><i class="fa-solid fa-paper-plane me-1"></i> Release</button>
+                                                    </form>
+                                                    @elseif(!$req->bill_id && !auth()->user()->isDoctor() && !auth()->user()->isRadiologyTechnician())
+                                                    <a href="{{ route('bills.create', array_filter(['patient_id' => $req->patient_id, 'appointment_id' => $req->appointment_id])) }}" class="btn btn-sm btn-outline-warning shadow-sm me-1" title="Create bill before release"><i class="fa-solid fa-file-invoice-dollar me-1"></i> Bill</a>
+                                                    @endif
+                                                @endif
                                                 <div class="btn-group">
-                                                    @if(auth()->user()->canShowAction('radiology.complete'))
+                                                    @if(!auth()->user()->isReceptionist() && (!auth()->user()->isRadiologyTechnician() || $req->is_released) && auth()->user()->canShowAction('radiology.complete'))
                                                         @if($req->status == 'pending')
                                                          <button type="button"
                                                             class="btn btn-sm btn-light border text-info rad-status-btn"
@@ -269,12 +303,12 @@
                                                         <i class="fa-solid fa-eye"></i>
                                                     </a>
                                                     @endif
-                                                    @if(auth()->user()->canShowAction('radiology.edit'))
+                                                    @if((!auth()->user()->isRadiologyTechnician() || $req->is_released) && auth()->user()->canShowAction('radiology.edit'))
                                                     <a href="{{ route('radiology.edit', $req) }}" class="btn btn-sm btn-light border text-success text-decoration-none" title="Edit Request">
                                                         <i class="fa-solid fa-pen"></i>
                                                     </a>
                                                     @endif
-                                                    @if(auth()->user()->canShowAction('radiology.delete'))
+                                                    @if((!auth()->user()->isRadiologyTechnician() || $req->is_released) && auth()->user()->canShowAction('radiology.delete'))
                                                     <form action="{{ route('radiology.destroy', $req) }}" method="POST" class="delete-form d-inline">
                                                         @csrf
                                                         @method('DELETE')
@@ -286,7 +320,7 @@
                                                 </div>
 
                                                 <!-- 3-dot actions menu for additional options -->
-                                                @if(auth()->user()->canShowAction('radiology.edit'))
+                                                @if(!auth()->user()->isReceptionist() && (!auth()->user()->isRadiologyTechnician() || $req->is_released) && auth()->user()->canShowAction('radiology.edit') && (auth()->user()->isAdmin() || auth()->user()->canShowAction('radiology.complete')))
                                                 <div class="dropdown d-inline-block position-static ms-1">
                                                     <button class="btn btn-sm btn-light border dropdown-toggle no-caret" type="button" data-bs-toggle="dropdown" data-bs-boundary="viewport" aria-expanded="false" title="More Actions">
                                                         <i class="fa-solid fa-ellipsis"></i>
@@ -297,10 +331,10 @@
                                                             <button type="button" class="dropdown-item text-danger-custom fw-semibold open-radiology-result-btn"
                                                                 data-id="{{ $req->id }}"
                                                                 data-request-number="{{ $req->request_number }}"
-                                                                data-patient-id="{{ $req->patient->id }}"
-                                                                data-patient-name="{{ $req->patient->first_name }} {{ $req->patient->last_name ?? '' }}"
-                                                                data-patient-age="{{ $req->patient->dob ? \Carbon\Carbon::parse($req->patient->dob)->age : 'N/A' }}"
-                                                                data-patient-gender="{{ ucfirst($req->patient->gender) }}"
+                                                                data-patient-id="{{ $req->patient?->id ?? $req->patient_id }}"
+                                                                data-patient-name="{{ $req->patient ? ($req->patient->first_name . ' ' . ($req->patient->last_name ?? '')) : 'Unknown Patient' }}"
+                                                                data-patient-age="{{ $req->patient && $req->patient->dob ? \Carbon\Carbon::parse($req->patient->dob)->age : 'N/A' }}"
+                                                                data-patient-gender="{{ $req->patient && $req->patient->gender ? ucfirst($req->patient->gender) : 'N/A' }}"
                                                                 data-service-type="{{ $req->serviceTypeLabel() }}"
                                                                 data-service-name="{{ $req->service_name }}"
                                                                 data-doctor-name="{{ $req->doctor ? $req->doctor->first_name . ' ' . $req->doctor->last_name : 'N/A' }}"
@@ -467,6 +501,30 @@ $(document).ready(function() {
         $('.dataTables_filter input').addClass('form-control form-control-sm').attr('placeholder', 'Search...');
     }
 
+    // Release Confirmation (matching Lab release confirmation pattern)
+    $(document).on('click', '.release-rad-btn', function(e) {
+        e.preventDefault();
+        const btn = $(this);
+        const form = btn.closest('form');
+        if (btn.data('submitting')) return;
+        const reqNo = btn.data('request-number') || '';
+        Swal.fire({
+            title: reqNo ? `Release Radiology Request #${reqNo}?` : 'Release Radiology Request?',
+            text: 'Are you sure you want to release this radiology request to the Radiology department?',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Yes, Release',
+            cancelButtonText: 'Cancel',
+            confirmButtonColor: '#198754',
+            cancelButtonColor: '#6c757d',
+        }).then((result) => {
+            if (result.isConfirmed) {
+                btn.data('submitting', true).prop('disabled', true).html('<i class="fa-solid fa-spinner fa-spin me-1"></i> Releasing...');
+                form.submit();
+            }
+        });
+    });
+
     // Delete Confirmation
     $(document).on('click', '.delete-btn', function(e) {
         e.preventDefault();
@@ -505,12 +563,16 @@ $(document).ready(function() {
             },
             success: function(res) {
                 if (res.success) {
-                    // Update status badge
+                    // Update sequential workflow status badge (already released)
                     const badgeCell = $(`#status-badge-${id}`);
                     if (newStatus === 'in_progress') {
-                        badgeCell.html('<span class="badge bg-info text-dark">In Progress</span>');
+                        badgeCell.html('<span class="badge bg-info bg-opacity-10 text-info border border-info"><i class="fa-solid fa-spinner fa-spin me-1"></i> In Progress</span>');
                     } else if (newStatus === 'completed') {
-                        badgeCell.html('<span class="badge bg-success">Completed</span>');
+                        badgeCell.html('<span class="badge bg-success bg-opacity-10 text-success border border-success"><i class="fa-solid fa-circle-check me-1"></i> Completed</span>');
+                    } else if (newStatus === 'pending') {
+                        badgeCell.html('<span class="badge bg-warning bg-opacity-10 text-warning border border-warning"><i class="fa-solid fa-hourglass-half me-1"></i> Pending</span>');
+                    } else {
+                        badgeCell.html('<span class="badge bg-danger bg-opacity-10 text-danger border border-danger"><i class="fa-solid fa-ban me-1"></i> Cancelled</span>');
                     }
 
                     // Update main btn-group action button

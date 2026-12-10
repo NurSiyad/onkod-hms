@@ -59,7 +59,7 @@ class AssetController extends Controller
         $assetTypes      = AssetType::where('status', 'active')->orderBy('name')->get();
         $departments     = Department::orderBy('name')->get();
         $vendors         = Vendor::orderBy('name')->get();
-        $paymentAccounts = Account::withoutGlobalScopes()->where('is_coa_only', true)->where('status', 'active')->orderBy('name')->get();
+        $paymentAccounts = Account::withoutGlobalScopes()->where('is_coa_only', true)->selectableActive()->orderBy('name')->get();
 
         // Pre-fill from GRN item
         $prefill = null;
@@ -99,7 +99,18 @@ class AssetController extends Controller
             'purchase_cost'       => 'required|numeric|min:0',
             'salvage_value'       => 'nullable|numeric|min:0',
             'vendor_id'           => 'nullable|exists:vendors,id',
-            'payment_account_id'  => 'nullable|exists:accounts,id',
+            'payment_account_id'  => [
+                'nullable',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    if (!empty($value)) {
+                        $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                        if ($acc && !$acc->isOperationalActive()) {
+                            $fail("The selected payment account is {$acc->status} and cannot be used.");
+                        }
+                    }
+                },
+            ],
             'supplier_name'       => 'nullable|string|max:255',
             'status'              => 'required|string',
             'warranty_start'      => 'nullable|date',
@@ -156,7 +167,7 @@ class AssetController extends Controller
         $assetTypes      = AssetType::where('status', 'active')->orderBy('name')->get();
         $departments     = Department::orderBy('name')->get();
         $vendors         = Vendor::orderBy('name')->get();
-        $paymentAccounts = Account::withoutGlobalScopes()->where('is_coa_only', true)->where('status', 'active')->orderBy('name')->get();
+        $paymentAccounts = Account::withoutGlobalScopes()->where('is_coa_only', true)->selectableActive()->orderBy('name')->get();
 
         return view('assets.items.edit', compact('asset', 'categories', 'assetTypes', 'departments', 'vendors', 'paymentAccounts'));
     }
@@ -179,7 +190,18 @@ class AssetController extends Controller
             'purchase_cost'       => 'required|numeric|min:0',
             'salvage_value'       => 'nullable|numeric|min:0',
             'vendor_id'           => 'nullable|exists:vendors,id',
-            'payment_account_id'  => 'nullable|exists:accounts,id',
+            'payment_account_id'  => [
+                'nullable',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    if (!empty($value)) {
+                        $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                        if ($acc && !$acc->isOperationalActive()) {
+                            $fail("The selected payment account is {$acc->status} and cannot be used.");
+                        }
+                    }
+                },
+            ],
             'supplier_name'       => 'nullable|string|max:255',
             'status'              => 'required|string',
             'warranty_start'      => 'nullable|date',
@@ -396,7 +418,7 @@ class AssetController extends Controller
             return redirect()->route('assets.items.show', $asset)->with('error', 'Asset is already disposed.');
         }
 
-        $paymentAccounts = Account::orderBy('name')->get();
+        $paymentAccounts = Account::selectableActive()->orderBy('name')->get();
         $deprecInfo      = $this->assetService->calculateDepreciation($asset);
 
         return view('assets.items.dispose', compact('asset', 'paymentAccounts', 'deprecInfo'));
@@ -410,7 +432,18 @@ class AssetController extends Controller
             'disposal_method'    => 'required|in:sale,scrap,donation,write_off',
             'disposal_date'      => 'required|date',
             'proceeds'           => 'nullable|numeric|min:0',
-            'payment_account_id' => 'nullable|exists:accounts,id',
+            'payment_account_id' => [
+                'nullable',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    if (!empty($value)) {
+                        $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                        if ($acc && !$acc->isOperationalActive()) {
+                            $fail("The selected payment account is {$acc->status} and cannot be used.");
+                        }
+                    }
+                },
+            ],
             'notes'              => 'nullable|string',
         ]);
 

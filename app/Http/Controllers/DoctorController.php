@@ -46,6 +46,7 @@ class DoctorController extends Controller
             'name' => 'Dr. ' . $request->name,
             'email' => $request->email,
             'password' => Hash::make('password'), // default password
+            'must_change_password' => true,
             'role' => 'doctor',
             'phone' => $request->phone,
             'address' => $request->address,

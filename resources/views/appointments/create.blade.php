@@ -22,9 +22,10 @@
 
     <div class="card shadow-sm border-0 rounded-3">
         <div class="card-body p-4">
-            <form action="{{ route('appointments.store') }}" method="POST">
+            <form action="{{ route('appointments.store') }}" method="POST" id="appointmentForm" data-discount-limit="{{ $userDiscountLimitPercent ?? 'null' }}">
                 @csrf
                 <input type="hidden" name="redirect_to" id="appt_redirect_to" value="index">
+                <input type="hidden" name="confirm_discount_approval" id="appt_confirm_discount_approval" value="0">
                 <div class="row g-4">
 
                     {{-- Doctor (listed first so AJAX can auto-fill department) --}}
@@ -107,27 +108,53 @@
                     </div>
 
                     {{-- Card / Consultation Fee --}}
-                    <div class="col-md-4">
-                        <label class="form-label fw-bold">Card / Consultation Fee ($) <span class="text-muted fw-normal small">(Optional)</span></label>
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold">Consultation Fee ($) <span class="text-muted fw-normal small">(Optional)</span></label>
                         <div class="input-group">
                             <span class="input-group-text text-muted"><i class="fa-solid fa-dollar-sign"></i></span>
                             <input type="number" step="0.01" name="card_fee" id="card_fee_input" class="form-control @error('card_fee') is-invalid @enderror" value="{{ old('card_fee', 0) }}" min="0" placeholder="0.00">
                         </div>
-                        <div class="form-text text-muted">Total consultation invoice amount.</div>
+                        <div class="form-text text-muted">Gross consultation amount.</div>
                         @error('card_fee')<div class="text-danger small">{{ $message }}</div>@enderror
                     </div>
 
+                    {{-- Discount --}}
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold">Discount ($) <span class="text-muted fw-normal small">(Optional)</span></label>
+                        <div class="input-group">
+                            <span class="input-group-text text-muted"><i class="fa-solid fa-tag"></i></span>
+                            <input type="number" step="0.01" name="discount" id="discount_input" class="form-control @error('discount') is-invalid @enderror" value="{{ old('discount', 0) }}" min="0" placeholder="0.00">
+                        </div>
+                        <div class="form-text text-muted">Subject to authorization limits.</div>
+                        @error('discount')<div class="text-danger small">{{ $message }}</div>@enderror
+                    </div>
+
                     {{-- Amount Paid Now --}}
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <label class="form-label fw-bold" id="paid_amount_label">Amount Paid Now ($) <span class="text-muted fw-normal small">(Optional)</span></label>
                         <div class="input-group">
                             <span class="input-group-text text-muted"><i class="fa-solid fa-money-bill-wave"></i></span>
                             <input type="number" step="0.01" name="paid_amount" id="paid_amount_input" class="form-control @error('paid_amount') is-invalid @enderror" value="{{ old('paid_amount', 0) }}" min="0" placeholder="0.00">
                         </div>
                         <div class="form-text" id="paid_amount_hint">
-                            0 = Unpaid / Record Later. Full fee = Paid. Less = Partial.
+                            Net after discount.
                         </div>
                         @error('paid_amount')<div class="text-danger small">{{ $message }}</div>@enderror
+                    </div>
+
+                    {{-- Discount Expense Account --}}
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold">Discount Account</label>
+                        <select name="discount_account_id" id="discount_account_select" class="form-select select2">
+                            <option value="">Default Discount Account</option>
+                            @foreach($discountAccounts ?? [] as $acc)
+                                <option value="{{ $acc->id }}" {{ old('discount_account_id') == $acc->id ? 'selected' : '' }}>
+                                    {{ $acc->name }} ({{ $acc->code ?? $acc->account_code ?? 'Acc' }})
+                                </option>
+                            @endforeach
+                        </select>
+                        <div class="form-text text-muted">GL account for discount.</div>
+                        @error('discount_account_id')<div class="text-danger small">{{ $message }}</div>@enderror
                     </div>
 
                     {{-- Payment Method --}}
@@ -269,19 +296,26 @@ $(document).ready(function() {
     });
 
     // -------------------------------------------------------
-    // FLEXIBLE PAYMENT LOGIC
+    // FLEXIBLE PAYMENT LOGIC WITH DISCOUNT
     // -------------------------------------------------------
     function updatePaymentUI() {
-        const fee    = parseFloat($('#card_fee_input').val())    || 0;
-        const paid   = parseFloat($('#paid_amount_input').val()) || 0;
-        const $badge = $('#payment_status_badge');
+        const fee      = parseFloat($('#card_fee_input').val())    || 0;
+        const discount = parseFloat($('#discount_input').val())    || 0;
+        const net      = Math.max(0, fee - discount);
+        const paid     = parseFloat($('#paid_amount_input').val()) || 0;
+        const $badge   = $('#payment_status_badge');
         const $methodWrap  = $('#payment_method_wrap');
         const $acctLabel   = $('#account_label');
         const $acctHelp    = $('#account_help_text');
 
-        // Clamp paid amount: cannot exceed fee
-        if (fee > 0 && paid > fee) {
-            $('#paid_amount_input').val(fee.toFixed(2));
+        // Clamp discount: cannot exceed fee
+        if (discount > fee) {
+            $('#discount_input').val(fee.toFixed(2));
+        }
+
+        // Clamp paid amount: cannot exceed net total
+        if (net >= 0 && paid > net) {
+            $('#paid_amount_input').val(net.toFixed(2));
         }
 
         // Show / hide Payment Method
@@ -306,22 +340,31 @@ $(document).ready(function() {
         if (fee <= 0) {
             $badge.text('No Invoice').removeClass().addClass('badge fs-6 px-3 py-2 bg-secondary');
         } else if (paid <= 0) {
-            $badge.text('Unpaid').removeClass().addClass('badge fs-6 px-3 py-2 bg-danger');
-        } else if (paid >= fee) {
-            $badge.text('Paid').removeClass().addClass('badge fs-6 px-3 py-2 bg-success');
+            if (discount > 0) {
+                $badge.text('Unpaid ($' + net.toFixed(2) + ' net)').removeClass().addClass('badge fs-6 px-3 py-2 bg-danger');
+            } else {
+                $badge.text('Unpaid').removeClass().addClass('badge fs-6 px-3 py-2 bg-danger');
+            }
+        } else if (paid >= net) {
+            $badge.text('Paid ($' + paid.toFixed(2) + ')').removeClass().addClass('badge fs-6 px-3 py-2 bg-success');
         } else {
-            const remaining = (fee - paid).toFixed(2);
+            const remaining = (net - paid).toFixed(2);
             $badge.text('Partial — $' + remaining + ' remaining').removeClass().addClass('badge fs-6 px-3 py-2 bg-warning text-dark');
         }
     }
 
-    $('#card_fee_input, #paid_amount_input').on('input change', updatePaymentUI);
+    $('#card_fee_input, #discount_input, #paid_amount_input').on('input change', updatePaymentUI);
     updatePaymentUI(); // Run on load
 
+    let discountConfirmed = false;
+
     // Form submit validation
-    $('form').on('submit', function (e) {
+    $('#appointmentForm').on('submit', function (e) {
+        const form     = this;
         const paid     = parseFloat($('#paid_amount_input').val()) || 0;
         const fee      = parseFloat($('#card_fee_input').val())    || 0;
+        const discount = parseFloat($('#discount_input').val())    || 0;
+        const net      = Math.max(0, fee - discount);
         const acctVal  = $('#account_select').val();
 
         // If patient is paying something, an account must be chosen
@@ -336,16 +379,46 @@ $(document).ready(function() {
             return false;
         }
 
-        // If paid > fee, reject (shouldn't happen due to clamp, but just in case)
-        if (fee > 0 && paid > fee) {
+        // If paid > net, reject
+        if (net >= 0 && paid > net) {
             e.preventDefault();
             Swal.fire({
                 icon: 'error',
                 title: 'Invalid Amount',
-                text: 'Amount Paid Now cannot exceed the Consultation Fee.',
+                text: 'Amount Paid Now cannot exceed the Net Consultation Fee ($' + net.toFixed(2) + ').',
                 confirmButtonColor: '#d32f2f'
             });
             return false;
+        }
+
+        // Phase 4: Over-limit discount interceptor
+        const limitAttr = form.getAttribute('data-discount-limit');
+        const limitPct  = (limitAttr && limitAttr !== 'null') ? parseFloat(limitAttr) : null;
+        if (!discountConfirmed && limitPct !== null && discount > 0 && fee > 0) {
+            const pct = (discount / fee) * 100;
+            if (pct > limitPct) {
+                e.preventDefault();
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Discount Exceeds Your Authorization',
+                    html: `The entered discount of <strong>$${discount.toFixed(2)} (${pct.toFixed(1)}%)</strong> exceeds your authorized limit of <strong>${limitPct}%</strong>.<br><br>Submitting will place this appointment consultation bill in <em>Pending Manager Approval</em> status. No payment or revenue entries will be posted until a manager approves.`,
+                    showCancelButton: true,
+                    confirmButtonText: '<i class="fa-solid fa-paper-plane me-1"></i> Submit for Approval',
+                    cancelButtonText: '<i class="fa-solid fa-arrow-left me-1"></i> Go Back / Correct Discount',
+                    confirmButtonColor: '#1976d2',
+                    cancelButtonColor: '#6c757d',
+                    reverseButtons: false,
+                    allowOutsideClick: false,
+                }).then(function(result) {
+                    if (result.isConfirmed) {
+                        $('#appt_confirm_discount_approval').val('1');
+                        discountConfirmed = true;
+                        $('#departmentSelect').prop('disabled', false);
+                        form.submit();
+                    }
+                });
+                return false;
+            }
         }
 
         // Temporarily enable department select before submit so the browser submits the field

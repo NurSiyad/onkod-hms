@@ -15,9 +15,14 @@
     <td>{{ $appointment->department->name ?? 'N/A' }}</td>
     <td>
         @php
-            $latestLab = $appointment->labReports->sortByDesc('id')->first();
-            $labStatus = $latestLab ? strtolower($latestLab->status) : null;
-        @endphp
+        // Lab technicians must never see unreleased lab reports in the queue badge
+        $labCollection = $appointment->labReports;
+        if (auth()->user()->isLabTechnician()) {
+            $labCollection = $labCollection->where('is_released', true);
+        }
+        $latestLab = $labCollection->sortByDesc('id')->first();
+        $labStatus = $latestLab ? strtolower($latestLab->status) : null;
+    @endphp
         @if($labStatus === 'pending')
             <span class="badge bg-secondary">Pending</span>
         @elseif($labStatus === 'in_progress' || $labStatus === 'in progress')
@@ -87,9 +92,21 @@
             <span class="badge bg-danger"><i class="fa-solid fa-ban me-1"></i> Cancelled</span>
             @endif
     </td>
-    @if(auth()->user()->canShowAnyAction('appointments.start', 'appointments.complete', 'appointments.cancel', 'billing.create', 'prescriptions.create', 'lab_reports.create', 'radiology.create'))
-    <td class="text-end pe-4" style="width: 220px; min-width: 220px; white-space: nowrap;">
-        <div class="d-inline-flex align-items-center justify-content-end gap-1">
+    @php
+        $qUser = auth()->user();
+        $canReleaseLab = !$qUser->isDoctor()
+            && !$qUser->isLabTechnician()
+            && ($qUser->isRootAdmin() || $qUser->isAdmin() || $qUser->isReceptionist() || in_array($qUser->role, ['receptionist', 'admin', 'super_admin', 'root_admin']));
+        $canReleaseRad = $qUser->isRootAdmin()
+            || $qUser->isAdmin()
+            || ($qUser->isReceptionist() && !$qUser->isDoctor() && !$qUser->isRadiologyTechnician());
+        $canShowQueueReleaseCol = ($qUser->isRootAdmin() || $qUser->isAdmin() || $qUser->isReceptionist())
+            && !$qUser->isDoctor()
+            && (!$qUser->isLabTechnician() || !$qUser->isRadiologyTechnician());
+    @endphp
+    @if($qUser->canShowAnyAction('appointments.start', 'appointments.complete', 'appointments.cancel', 'billing.create', 'prescriptions.create', 'lab_reports.create', 'radiology.create') || $canShowQueueReleaseCol)
+    <td class="text-end pe-4" style="width: 260px; min-width: 260px; white-space: nowrap;">
+        <div class="d-inline-flex align-items-center justify-content-end gap-1 flex-wrap">
             @if(in_array($appointment->status, ['pending', 'confirmed']))
                 @if(auth()->user()->canShowAction('appointments.start'))
                 <form action="{{ route('queue.updateStatus', $appointment) }}" method="POST" class="d-inline">
@@ -125,6 +142,41 @@
                 </form>
                 @endif
             @endif
+
+            @php
+                $releasableLabs = $canReleaseLab
+                    ? $appointment->labReports->filter(fn($lr) => !$lr->is_released && !empty($lr->bill_id))->sortBy('id')->values()
+                    : collect();
+                $releasableRads = $canReleaseRad
+                    ? $appointment->radiologyRequests->filter(fn($rad) => !$rad->is_released && !empty($rad->bill_id))->sortBy('id')->values()
+                    : collect();
+            @endphp
+
+            @foreach($releasableLabs as $relLab)
+                <button type="button"
+                    class="btn btn-sm btn-success text-white shadow-sm queue-release-btn"
+                    data-release-type="lab"
+                    data-id="{{ $relLab->id }}"
+                    data-request-number="{{ $relLab->report_number }}"
+                    data-bill-id="{{ $relLab->bill_id }}"
+                    data-url="{{ route('lab_reports.release', $relLab->id) }}"
+                    title="Release Lab Request #{{ $relLab->report_number }} to Lab">
+                    <i class="fa-solid fa-paper-plane me-1"></i> {{ $releasableLabs->count() > 1 ? 'Release Lab #' . $relLab->report_number : 'Release Lab' }}
+                </button>
+            @endforeach
+
+            @foreach($releasableRads as $relRad)
+                <button type="button"
+                    class="btn btn-sm btn-info text-dark shadow-sm queue-release-btn"
+                    data-release-type="radiology"
+                    data-id="{{ $relRad->id }}"
+                    data-request-number="{{ $relRad->request_number }}"
+                    data-bill-id="{{ $relRad->bill_id }}"
+                    data-url="{{ route('radiology.release', $relRad->id) }}"
+                    title="Release Radiology Request #{{ $relRad->request_number }} to Radiology">
+                    <i class="fa-solid fa-paper-plane me-1"></i> {{ $releasableRads->count() > 1 ? 'Release Radiology #' . $relRad->request_number : 'Release Radiology' }}
+                </button>
+            @endforeach
 
             @php
                 $canGenBill = auth()->user()->canShowAction('billing.create');

@@ -381,9 +381,7 @@ class PurchaseInvoiceController extends Controller
         // Eligible discount accounts: COA-only revenue accounts (purchase discount received is income).
         $discountAccounts = Account::withoutGlobalScopes()
             ->where('is_coa_only', true)
-            ->where(function ($q) {
-                $q->where('is_active', true)->orWhereNull('is_active');
-            })
+            ->selectableActive()
             ->where('type', 'revenue')
             ->orderBy('code')
             ->get();
@@ -413,8 +411,8 @@ class PurchaseInvoiceController extends Controller
                             $fail('The selected account cannot be a payment method account.');
                         } elseif ($account->type !== 'revenue') {
                             $fail('The discount account must be a revenue account.');
-                        } elseif ($account->is_active !== null && !$account->is_active) {
-                            $fail('The selected discount account is inactive.');
+                        } elseif (!$account->isOperationalActive()) {
+                            $fail('The selected discount account is inactive or locked.');
                         }
                     }
                 },
@@ -585,9 +583,7 @@ class PurchaseInvoiceController extends Controller
         // Eligible discount accounts: COA-only revenue accounts
         $discountAccounts = Account::withoutGlobalScopes()
             ->where('is_coa_only', true)
-            ->where(function ($q) {
-                $q->where('is_active', true)->orWhereNull('is_active');
-            })
+            ->selectableActive()
             ->where('type', 'revenue')
             ->orderBy('code')
             ->get();
@@ -625,8 +621,8 @@ class PurchaseInvoiceController extends Controller
                             $fail('The selected account cannot be a payment method account.');
                         } elseif ($account->type !== 'revenue') {
                             $fail('The discount account must be a revenue account.');
-                        } elseif ($account->is_active !== null && !$account->is_active) {
-                            $fail('The selected discount account is inactive.');
+                        } elseif (!$account->isOperationalActive()) {
+                            $fail('The selected discount account is inactive or locked.');
                         }
                     }
                 },

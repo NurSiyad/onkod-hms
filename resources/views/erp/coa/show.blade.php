@@ -14,8 +14,16 @@
             </h2>
             <p class="text-muted small mb-0">Code: <code class="text-primary fw-semibold">{{ $account->code }}</code></p>
         </div>
-        <div>
-            @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('accounts.edit'))
+        <div class="d-flex gap-2">
+            @if($account->status === 'inactive' && (auth()->user()->isRootAdmin() || auth()->user()->canShowAction('erp_coa.reactivate')))
+            <form action="{{ route('erp.coa.reactivate', $account->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Reactivate account {{ $account->code }} — {{ $account->name }}?')">
+                @csrf
+                <button type="submit" class="btn btn-success shadow-sm">
+                    <i class="fa-solid fa-rotate-left me-1"></i> Re-activate Account
+                </button>
+            </form>
+            @endif
+            @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('erp_coa.edit'))
             <a href="{{ route('erp.coa.edit', $account->id) }}" class="btn btn-primary shadow-sm">
                 <i class="fa-solid fa-pen me-1"></i> Edit Account
             </a>

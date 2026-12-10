@@ -242,5 +242,6 @@ function togglePwd() {
     }
 }
 </script>
+@include('layouts.partials.browser_protection', ['allowGuest' => true])
 </body>
 </html>

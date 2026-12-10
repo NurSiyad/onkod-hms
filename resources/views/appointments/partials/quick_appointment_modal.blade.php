@@ -1,12 +1,13 @@
 {{--
     Quick Appointment Modal
     Included by: appointments/index.blade.php
-    Requires variables: $doctors, $departments, $accounts
+    Requires variables: $doctors, $departments, $accounts, $discountAccounts
 --}}
 <div class="modal fade" id="quickAppointmentModal" tabindex="-1" aria-labelledby="quickAppointmentModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
-        <form id="quickAppointmentForm" class="modal-content border-0 shadow-lg" novalidate>
+        <form id="quickAppointmentForm" class="modal-content border-0 shadow-lg" novalidate data-discount-limit="{{ $userDiscountLimitPercent ?? 'null' }}">
             @csrf
+            <input type="hidden" name="confirm_discount_approval" id="qa_confirm_discount_approval" value="0">
 
             {{-- Header --}}
             <div class="modal-header bg-danger text-white py-3">
@@ -42,22 +43,13 @@
                             </div>
 
                             <div class="row g-3">
-                                {{-- First Name --}}
-                                <div class="col-sm-6">
-                                    <label class="form-label fw-semibold small">First Name <span class="text-danger">*</span></label>
+                                {{-- Full Name --}}
+                                <div class="col-sm-12">
+                                    <label class="form-label fw-semibold small">Full Name <span class="text-danger">*</span></label>
                                     <input type="text" name="first_name" id="qa_first_name"
                                            class="form-control form-control-sm"
-                                           placeholder="e.g. John" required>
+                                           placeholder="e.g. John Smith" required>
                                     <div class="invalid-feedback qa-error" data-field="first_name"></div>
-                                </div>
-
-                                {{-- Last Name --}}
-                                <div class="col-sm-6">
-                                    <label class="form-label fw-semibold small">Last Name <span class="text-danger">*</span></label>
-                                    <input type="text" name="last_name" id="qa_last_name"
-                                           class="form-control form-control-sm"
-                                           placeholder="e.g. Smith" required>
-                                    <div class="invalid-feedback qa-error" data-field="last_name"></div>
                                 </div>
 
                                 {{-- Gender --}}
@@ -206,7 +198,7 @@
 
                                 {{-- Card Fee --}}
                                 <div class="col-sm-6">
-                                    <label class="form-label fw-semibold small">Card / Consultation Fee <span class="text-muted fw-normal">(Optional)</span></label>
+                                    <label class="form-label fw-semibold small">Consultation Fee ($) <span class="text-muted fw-normal">(Optional)</span></label>
                                     <div class="input-group input-group-sm">
                                         <span class="input-group-text"><i class="fa-solid fa-dollar-sign text-muted"></i></span>
                                         <input type="number" step="0.01" min="0" name="card_fee" id="qa_card_fee"
@@ -215,16 +207,43 @@
                                     <div class="invalid-feedback qa-error" data-field="card_fee"></div>
                                 </div>
 
+                                {{-- Discount --}}
+                                <div class="col-sm-6">
+                                    <label class="form-label fw-semibold small">Discount ($) <span class="text-muted fw-normal">(Optional)</span></label>
+                                    <div class="input-group input-group-sm">
+                                        <span class="input-group-text text-muted"><i class="fa-solid fa-tag"></i></span>
+                                        <input type="number" step="0.01" min="0" name="discount" id="qa_discount"
+                                               class="form-control" value="0" placeholder="0.00">
+                                    </div>
+                                    <div class="form-text text-muted" style="font-size: 0.72rem;">Subject to authorization limits.</div>
+                                    <div class="invalid-feedback qa-error" data-field="discount"></div>
+                                </div>
+
                                 {{-- Amount Paid Now --}}
                                 <div class="col-sm-6">
-                                    <label class="form-label fw-semibold small">Amount Paid Now <span class="text-muted fw-normal">(Optional)</span></label>
+                                    <label class="form-label fw-semibold small" id="qa_paid_amount_label">Amount Paid Now ($) <span class="text-muted fw-normal">(Optional)</span></label>
                                     <div class="input-group input-group-sm">
                                         <span class="input-group-text"><i class="fa-solid fa-money-bill-wave text-muted"></i></span>
                                         <input type="number" step="0.01" min="0" name="paid_amount" id="qa_paid_amount"
                                                class="form-control" value="0" placeholder="0.00">
                                     </div>
-                                    <div class="form-text" id="qa_paid_hint">0 = Unpaid. Full = Paid. Less = Partial.</div>
+                                    <div class="form-text" id="qa_paid_hint" style="font-size: 0.72rem;">Net after discount. 0 = Unpaid. Full = Paid. Less = Partial.</div>
                                     <div class="invalid-feedback qa-error" data-field="paid_amount"></div>
+                                </div>
+
+                                {{-- Discount Account --}}
+                                <div class="col-sm-6">
+                                    <label class="form-label fw-semibold small">Discount Account</label>
+                                    <select name="discount_account_id" id="qa_discount_account_id" class="form-select form-select-sm qa-select2">
+                                        <option value="">Default Discount Account</option>
+                                        @foreach($discountAccounts ?? [] as $dAcc)
+                                            <option value="{{ $dAcc->id }}">
+                                                {{ $dAcc->name }} ({{ $dAcc->code ?? 'Acc' }})
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                    <div class="form-text text-muted" style="font-size: 0.72rem;">GL account for discount.</div>
+                                    <div class="invalid-feedback qa-error" data-field="discount_account_id"></div>
                                 </div>
 
                                 {{-- Payment Method (hidden until paid > 0) --}}
@@ -315,14 +334,21 @@ $(document).ready(function () {
         }
     });
 
-    // ── Flexible Payment UI ───────────────────────────────────────────────
+    // ── Flexible Payment UI with Discount ─────────────────────────────────
     function qaUpdatePaymentUI() {
-        const fee  = parseFloat($('#qa_card_fee').val())    || 0;
-        const paid = parseFloat($('#qa_paid_amount').val()) || 0;
+        const fee      = parseFloat($('#qa_card_fee').val())    || 0;
+        const discount = parseFloat($('#qa_discount').val())    || 0;
+        const net      = Math.max(0, fee - discount);
+        const paid     = parseFloat($('#qa_paid_amount').val()) || 0;
 
-        // Clamp paid to fee
-        if (fee > 0 && paid > fee) {
-            $('#qa_paid_amount').val(fee.toFixed(2));
+        // Clamp discount to fee
+        if (discount > fee) {
+            $('#qa_discount').val(fee.toFixed(2));
+        }
+
+        // Clamp paid to net
+        if (net >= 0 && paid > net) {
+            $('#qa_paid_amount').val(net.toFixed(2));
         }
 
         // Show / hide payment method
@@ -338,7 +364,16 @@ $(document).ready(function () {
             $('#qa_account_help').removeClass('text-warning fw-bold').addClass('text-muted')
                                  .text('Optional. Required if Amount Paid Now is greater than 0.');
         }
+
+        // Net fee hint
+        if (fee > 0) {
+            $('#qa_paid_hint').text('Net after discount: $' + net.toFixed(2) + '. 0 = Unpaid. Full = Paid. Less = Partial.');
+        } else {
+            $('#qa_paid_hint').text('Net after discount. 0 = Unpaid. Full = Paid. Less = Partial.');
+        }
     }
+
+    $(document).on('input change', '#qa_card_fee, #qa_discount, #qa_paid_amount', qaUpdatePaymentUI);
     // ── DOB & Age Helper Sync ─────────────────────────────────────────────
     const qaAgeInput = document.getElementById('qa_age');
     const qaDobInput = document.getElementById('qa_dob');
@@ -417,6 +452,8 @@ $(document).ready(function () {
         qaFetchNextToken();
     });
 
+    let qaDiscountConfirmed = false;
+
     // ── Clear form + errors when modal closes ────────────────────────────
     $('#quickAppointmentModal').on('hidden.bs.modal', function () {
         document.getElementById('quickAppointmentForm').reset();
@@ -428,7 +465,10 @@ $(document).ready(function () {
         $('#qa_age').val('');
         $('#qa_token_card_no').val('');
         $('#qa_card_fee').val('0');
+        $('#qa_discount').val('0');
         $('#qa_paid_amount').val('0');
+        $('#qa_confirm_discount_approval').val('0');
+        qaDiscountConfirmed = false;
         $('#qa_payment_method_wrap').hide();
         qaUpdatePaymentUI();
     });
@@ -465,18 +505,64 @@ $(document).ready(function () {
         clearQaErrors();
 
         // Client-side: if paying something, account is required
-        const paid = parseFloat($('#qa_paid_amount').val()) || 0;
-        const fee  = parseFloat($('#qa_card_fee').val())    || 0;
-        const acct = $('#qa_account_id').val();
+        const form     = this;
+        const paid     = parseFloat($('#qa_paid_amount').val()) || 0;
+        const fee      = parseFloat($('#qa_card_fee').val())    || 0;
+        const discount = parseFloat($('#qa_discount').val())    || 0;
+        const net      = Math.max(0, fee - discount);
+        const acct     = $('#qa_account_id').val();
+        const discAcct = $('#qa_discount_account_id').val();
+
         if (paid > 0 && !acct) {
             $('#qaAlertText').text('Please select a Destination Financial Account since a payment amount has been entered.');
             $('#qaAlertArea').show();
             return;
         }
-        if (fee > 0 && paid > fee) {
-            $('#qaAlertText').text('Amount Paid Now cannot exceed the Consultation Fee.');
+        if (discount > 0 && !discAcct) {
+            $('#qaAlertText').text('Please select a Discount Account since a discount amount has been entered.');
             $('#qaAlertArea').show();
             return;
+        }
+        if (net >= 0 && paid > net) {
+            $('#qaAlertText').text('Amount Paid Now cannot exceed the Net Consultation Fee ($' + net.toFixed(2) + ').');
+            $('#qaAlertArea').show();
+            return;
+        }
+
+        // Phase 4: Over-limit discount client-side confirmation check
+        const limitAttr = form.getAttribute('data-discount-limit');
+        const limitPct  = (limitAttr && limitAttr !== 'null') ? parseFloat(limitAttr) : null;
+        if (!qaDiscountConfirmed && limitPct !== null && discount > 0 && fee > 0) {
+            const pct = (discount / fee) * 100;
+            if (pct > limitPct) {
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Discount Exceeds Your Authorization',
+                        html: `The entered discount of <strong>$${discount.toFixed(2)} (${pct.toFixed(1)}%)</strong> exceeds your authorized limit of <strong>${limitPct}%</strong>.<br><br>Submitting will place this appointment consultation bill in <em>Pending Manager Approval</em> status. No payment or revenue entries will be posted until a manager approves.`,
+                        showCancelButton: true,
+                        confirmButtonText: '<i class="fa-solid fa-paper-plane me-1"></i> Submit for Approval',
+                        cancelButtonText: '<i class="fa-solid fa-arrow-left me-1"></i> Go Back / Correct Discount',
+                        confirmButtonColor: '#1976d2',
+                        cancelButtonColor: '#6c757d',
+                        reverseButtons: false,
+                        allowOutsideClick: false,
+                    }).then(function(result) {
+                        if (result.isConfirmed) {
+                            $('#qa_confirm_discount_approval').val('1');
+                            qaDiscountConfirmed = true;
+                            $('#quickAppointmentForm').trigger('submit');
+                        }
+                    });
+                } else {
+                    if (confirm('The discount exceeds your authorization limit (' + limitPct + '%). Submit for manager approval?')) {
+                        $('#qa_confirm_discount_approval').val('1');
+                        qaDiscountConfirmed = true;
+                        $('#quickAppointmentForm').trigger('submit');
+                    }
+                }
+                return;
+            }
         }
 
         // Show spinner
@@ -530,6 +616,38 @@ $(document).ready(function () {
                 $('#qaSubmitText').show();
                 $('#qaSubmitSpinner').hide();
                 $('#qaSubmitBtn').prop('disabled', false);
+
+                // Handle server-side over-limit discount challenge
+                if (xhr.status === 422 && xhr.responseJSON && xhr.responseJSON.requires_approval_confirmation) {
+                    const data = xhr.responseJSON;
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({
+                            icon: 'warning',
+                            title: 'Discount Exceeds Your Authorization',
+                            html: `${data.message}<br><br>Discount: <strong>$${parseFloat(data.discount_amount).toFixed(2)} (${data.discount_percent}%)</strong>.<br>Submitting will place this consultation bill in <em>Pending Manager Approval</em> status.`,
+                            showCancelButton: true,
+                            confirmButtonText: '<i class="fa-solid fa-paper-plane me-1"></i> Submit for Approval',
+                            cancelButtonText: '<i class="fa-solid fa-arrow-left me-1"></i> Go Back / Correct Discount',
+                            confirmButtonColor: '#1976d2',
+                            cancelButtonColor: '#6c757d',
+                            reverseButtons: false,
+                            allowOutsideClick: false,
+                        }).then(function(result) {
+                            if (result.isConfirmed) {
+                                $('#qa_confirm_discount_approval').val('1');
+                                qaDiscountConfirmed = true;
+                                $('#quickAppointmentForm').trigger('submit');
+                            }
+                        });
+                    } else {
+                        if (confirm(data.message + ' Submit for manager approval?')) {
+                            $('#qa_confirm_discount_approval').val('1');
+                            qaDiscountConfirmed = true;
+                            $('#quickAppointmentForm').trigger('submit');
+                        }
+                    }
+                    return;
+                }
 
                 if (xhr.status === 422 && xhr.responseJSON && xhr.responseJSON.errors) {
                     showQaErrors(xhr.responseJSON.errors);

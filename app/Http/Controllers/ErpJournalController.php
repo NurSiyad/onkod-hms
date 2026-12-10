@@ -65,7 +65,7 @@ class ErpJournalController extends Controller
         }
 
         $accounts = Account::withoutGlobalScope('payment_methods_only')
-            ->where('status', 'active')
+            ->selectableActive()
             ->orderBy('code')
             ->get();
 
@@ -88,7 +88,16 @@ class ErpJournalController extends Controller
             'description'          => 'required|string|max:500',
             'reference_number'     => 'nullable|string|max:100',
             'lines'                => 'required|array|min:2',
-            'lines.*.account_id'   => 'required|exists:accounts,id',
+            'lines.*.account_id'   => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $account = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($account && !$account->isOperationalActive()) {
+                        $fail("Account {$account->code} ({$account->name}) is {$account->status} and cannot receive new manual journal entries.");
+                    }
+                },
+            ],
             'lines.*.debit'        => 'required|numeric|min:0',
             'lines.*.credit'       => 'required|numeric|min:0',
             'lines.*.description'  => 'nullable|string|max:255',
@@ -188,7 +197,7 @@ class ErpJournalController extends Controller
         }
 
         $accounts = Account::withoutGlobalScope('payment_methods_only')
-            ->where('status', 'active')
+            ->selectableActive()
             ->orderBy('code')
             ->get();
 
@@ -218,7 +227,16 @@ class ErpJournalController extends Controller
             'description'          => 'required|string|max:500',
             'reference_number'     => 'nullable|string|max:100',
             'lines'                => 'required|array|min:2',
-            'lines.*.account_id'   => 'required|exists:accounts,id',
+            'lines.*.account_id'   => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $account = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($account && !$account->isOperationalActive()) {
+                        $fail("Account {$account->code} ({$account->name}) is {$account->status} and cannot receive new manual journal entries.");
+                    }
+                },
+            ],
             'lines.*.debit'        => 'required|numeric|min:0',
             'lines.*.credit'       => 'required|numeric|min:0',
             'lines.*.description'  => 'nullable|string|max:255',

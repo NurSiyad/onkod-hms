@@ -240,5 +240,6 @@
         </div>
     </div>
 
+@include('layouts.partials.browser_protection')
 </body>
 </html>

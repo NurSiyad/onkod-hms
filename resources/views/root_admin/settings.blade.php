@@ -414,6 +414,146 @@
 
     </form>
 
+    @if(auth()->user()->isRootAdmin())
+    {{-- ─── Browser Protection & Access Control (Root Admin Only) ───────────── --}}
+    @php
+        $bpMaster      = ($settings['browser_protection_enabled'] ?? '0') === '1';
+        $bpRightClick  = ($settings['browser_protection_disable_right_click'] ?? '0') === '1';
+        $bpDevTools    = ($settings['browser_protection_block_devtools_keys'] ?? '0') === '1';
+        $bpViewSource  = ($settings['browser_protection_block_view_source'] ?? '0') === '1';
+        $bpSavePage    = ($settings['browser_protection_block_save_page'] ?? '0') === '1';
+        $bpPrintKey    = ($settings['browser_protection_block_print_shortcut'] ?? '0') === '1';
+    @endphp
+    <form action="{{ route('root_admin.updateBrowserProtection') }}" method="POST" class="mt-4">
+        @csrf
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white border-bottom fw-semibold d-flex justify-content-between align-items-center">
+                <div>
+                    <i class="fa-solid fa-user-shield text-danger me-2"></i> Browser Protection &amp; Access Control
+                </div>
+                <span class="badge bg-danger text-white px-3 py-2 fw-semibold">
+                    <i class="fa-solid fa-crown me-1"></i> Root Admin Only
+                </span>
+            </div>
+            <div class="card-body">
+                <div class="alert alert-info small mb-4">
+                    <i class="fa-solid fa-circle-info me-1"></i>
+                    Browser Protection is a user-interface deterrent only. It does not provide complete protection against Developer Tools, browser menus, extensions, network inspection, direct HTTP requests, or users disabling JavaScript. Actual HMS security continues to rely on server-side authentication, authorization, CSRF protection, validation, and database security.
+                </div>
+
+                <div class="p-3 rounded border bg-light mb-4">
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" role="switch"
+                               name="browser_protection_enabled" id="browser_protection_enabled" value="1"
+                               {{ $bpMaster ? 'checked' : '' }}>
+                        <label class="form-check-label fw-bold text-dark" for="browser_protection_enabled">
+                            Enable Browser Protection (Master Switch)
+                            <small class="text-muted fw-normal d-block">
+                                Default is OFF. When disabled, no browser-side shortcut or context-menu restrictions are active anywhere in the HMS, while saved individual preferences below are preserved.
+                            </small>
+                        </label>
+                    </div>
+                </div>
+
+                <div id="browser-protection-options" class="row g-3 {{ $bpMaster ? '' : 'opacity-50' }}" style="{{ $bpMaster ? '' : 'pointer-events: none;' }}">
+                    <div class="col-md-6">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch"
+                                   name="browser_protection_disable_right_click" id="browser_protection_disable_right_click" value="1"
+                                   {{ $bpRightClick ? 'checked' : '' }}>
+                            <label class="form-check-label fw-semibold" for="browser_protection_disable_right_click">
+                                Disable Right-Click Context Menu
+                                <small class="text-muted fw-normal d-block">Blocks right-click on general page content while keeping text inputs, textareas, selects, and editable fields usable.</small>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch"
+                                   name="browser_protection_block_devtools_keys" id="browser_protection_block_devtools_keys" value="1"
+                                   {{ $bpDevTools ? 'checked' : '' }}>
+                            <label class="form-check-label fw-semibold" for="browser_protection_block_devtools_keys">
+                                Block Developer Tools Shortcuts
+                                <small class="text-muted fw-normal d-block">Blocks F12, Ctrl+Shift+I/J/C, and macOS Cmd+Option+I/J/C.</small>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch"
+                                   name="browser_protection_block_view_source" id="browser_protection_block_view_source" value="1"
+                                   {{ $bpViewSource ? 'checked' : '' }}>
+                            <label class="form-check-label fw-semibold" for="browser_protection_block_view_source">
+                                Block View Source Shortcut
+                                <small class="text-muted fw-normal d-block">Blocks Ctrl+U / Cmd+U.</small>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch"
+                                   name="browser_protection_block_save_page" id="browser_protection_block_save_page" value="1"
+                                   {{ $bpSavePage ? 'checked' : '' }}>
+                            <label class="form-check-label fw-semibold" for="browser_protection_block_save_page">
+                                Block Save Page Shortcut
+                                <small class="text-muted fw-normal d-block">Blocks Ctrl+S / Cmd+S.</small>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch"
+                                   name="browser_protection_block_print_shortcut" id="browser_protection_block_print_shortcut" value="1"
+                                   {{ $bpPrintKey ? 'checked' : '' }}>
+                            <label class="form-check-label fw-semibold" for="browser_protection_block_print_shortcut">
+                                Block Print Keyboard Shortcut
+                                <small class="text-muted fw-normal d-block">Blocks Ctrl+P / Cmd+P keyboard shortcut only; in-app Print buttons remain functional.</small>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-4 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <small class="text-muted">
+                        <i class="fa-solid fa-keyboard me-1"></i> Standard editing &amp; search shortcuts (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A, Ctrl+F, Tab, Enter, Escape, Arrows) are always preserved.
+                    </small>
+                    <button type="submit" class="btn btn-danger-custom shadow-sm">
+                        <i class="fa-solid fa-shield-halved me-2"></i> Save Browser Protection Settings
+                    </button>
+                </div>
+            </div>
+        </div>
+    </form>
+
+    <script>
+        (function () {
+            const masterToggle = document.getElementById('browser_protection_enabled');
+            const optionsContainer = document.getElementById('browser-protection-options');
+            if (!masterToggle || !optionsContainer) return;
+
+            function syncOptionsVisualState() {
+                const inputs = optionsContainer.querySelectorAll('input[type="checkbox"]');
+                if (masterToggle.checked) {
+                    optionsContainer.classList.remove('opacity-50');
+                    optionsContainer.style.pointerEvents = 'auto';
+                    inputs.forEach(function (el) { el.removeAttribute('tabindex'); });
+                } else {
+                    optionsContainer.classList.add('opacity-50');
+                    optionsContainer.style.pointerEvents = 'none';
+                    inputs.forEach(function (el) { el.setAttribute('tabindex', '-1'); });
+                }
+            }
+
+            masterToggle.addEventListener('change', syncOptionsVisualState);
+            syncOptionsVisualState();
+        })();
+    </script>
+    @endif
+
     {{-- ─── Login Page General Branding & System Settings ───────────────────── --}}
     @php
         $savedLoginBg = \App\Models\Setting::get('login_background');

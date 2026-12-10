@@ -22,21 +22,84 @@
 
     <div class="card shadow-sm border-0 rounded-3">
         <div class="card-body p-4">
-            <form action="{{ route('bills.store') }}" method="POST" id="billForm">
+            <form action="{{ route('bills.store') }}" method="POST" id="billForm" data-discount-limit="{{ $userDiscountLimitPercent ?? 'null' }}">
                 @csrf
                 <input type="hidden" name="redirect_to" id="bill_redirect_to" value="show">
+                <input type="hidden" name="confirm_discount_approval" id="bill_confirm_discount_approval" value="0">
                 <div class="row g-4">
-                    <div class="col-md-12">
+                    <div class="col-md-6">
                         <label class="form-label fw-bold">Patient <span class="text-danger">*</span></label>
-                        <select name="patient_id" class="form-select select2 @error('patient_id') is-invalid @enderror" required>
+                        <select name="patient_id" id="patient_id" class="form-select select2 @error('patient_id') is-invalid @enderror" required>
                             <option value="">Select Patient...</option>
                             @foreach($patients as $patient)
-                                <option value="{{ $patient->id }}" {{ (old('patient_id') ?? request('patient_id')) == $patient->id ? 'selected' : '' }}>
+                                <option value="{{ $patient->id }}" {{ (old('patient_id') ?? request('patient_id') ?? ($preselectedPatientId ?? '')) == $patient->id ? 'selected' : '' }}>
                                     {{ $patient->first_name }} {{ $patient->last_name }} (ID: PT-{{ str_pad($patient->id, 5, '0', STR_PAD_LEFT) }})
                                 </option>
                             @endforeach
                         </select>
                         @error('patient_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label fw-bold">Linked Appointment <span class="text-muted">(Optional)</span></label>
+                        <select name="appointment_id" id="appointment_id" class="form-select select2 @error('appointment_id') is-invalid @enderror">
+                            <option value="" data-patient-id="">All Eligible Appointments & Direct Services (Patient-Wide)</option>
+                            {{-- D1 Fix: Appointment options are loaded dynamically via AJAX (bills.patient_appointments)
+                                 when a patient is selected. No cross-patient appointment data is pre-rendered in HTML. --}}
+                        </select>
+                        <small class="text-muted">Select an appointment to isolate services to that appointment, or leave blank to discover all eligible services across all appointments.</small>
+                        @error('appointment_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                    </div>
+
+                    <!-- Patient Insurance Card Selector (FIX 4) -->
+                    <div class="col-md-12">
+                        <div class="card border border-primary border-opacity-25 rounded-3 bg-light shadow-sm">
+                            <div class="card-body p-3">
+                                <div class="row align-items-center g-3">
+                                    <div class="col-md-6">
+                                        <label class="form-label fw-bold text-dark mb-1">
+                                            <i class="fa-solid fa-shield-halved text-primary me-1"></i> Patient Insurance Card / Policy
+                                        </label>
+                                        <select name="patient_insurance_id" id="patient_insurance_id" class="form-select @error('patient_insurance_id') is-invalid @enderror" onchange="calculateInsuranceCoverage()">
+                                            <option value="" data-patient-id="">Self-Pay (Uninsured)</option>
+                                            @if(isset($patientInsurances))
+                                                @foreach($patientInsurances as $pi)
+                                                    <option value="{{ $pi->id }}"
+                                                            data-patient-id="{{ $pi->patient_id }}"
+                                                            data-provider="{{ $pi->provider ? $pi->provider->name : 'Insurance' }}"
+                                                            data-plan="{{ $pi->plan ? $pi->plan->plan_name : 'Policy' }}"
+                                                            data-coverage-type="{{ $pi->plan ? $pi->plan->coverage_type : 'partial' }}"
+                                                            data-coverage-percent="{{ $pi->plan ? $pi->plan->default_coverage_percent : 80 }}"
+                                                            data-copay-amount="{{ $pi->plan ? $pi->plan->default_copay_amount : 0 }}"
+                                                            data-remaining-benefit="{{ $pi->remainingBenefit() }}"
+                                                            {{ old('patient_insurance_id') == $pi->id ? 'selected' : '' }}>
+                                                        {{ $pi->provider ? $pi->provider->name : 'Insurance' }} — {{ $pi->plan ? $pi->plan->plan_name : 'Policy' }} (Card/Policy: {{ $pi->policy_number }})
+                                                    </option>
+                                                @endforeach
+                                            @endif
+                                        </select>
+                                        @error('patient_insurance_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                        <small class="text-muted d-block mt-1" id="insurance_help_text">Select an active insurance card to automatically calculate insurer coverage and patient copay.</small>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <div id="insurance_breakdown_card" class="p-3 bg-white border border-primary border-opacity-25 rounded-3 shadow-sm d-none">
+                                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                                <span class="small fw-semibold text-muted">Coverage Agreement:</span>
+                                                <span class="small fw-bold text-primary" id="disp_plan_name">-</span>
+                                            </div>
+                                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                                <span class="small fw-semibold text-muted">Insurer Share (Claim):</span>
+                                                <span class="fw-bold text-success fs-6" id="disp_insurer_share">$0.00</span>
+                                            </div>
+                                            <div class="d-flex justify-content-between align-items-center">
+                                                <span class="small fw-semibold text-muted">Patient Copay:</span>
+                                                <span class="fw-bold text-danger fs-6" id="disp_patient_copay">$0.00</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- Billable Services Checklist (Organized by Department / Service Category) -->
@@ -218,9 +281,141 @@ function calcTotal() {
 
     // Auto-update paid amount if status is Paid
     const status = document.getElementById('payment_status').value;
-    if (status === 'paid') {
+    if (status === 'paid' && !window.isBillInsured) {
         document.getElementById('paid_amount').value = total.toFixed(2);
     }
+
+    // Update insurance coverage calculation
+    calculateInsuranceCoverage();
+}
+
+window.isBillInsured = false;
+window.currentPatientCopay = 0;
+
+function calculateInsuranceCoverage() {
+    const sel = document.getElementById('patient_insurance_id');
+    const breakdown = document.getElementById('insurance_breakdown_card');
+    if (!sel || !breakdown) return;
+
+    const opt = sel.options[sel.selectedIndex];
+    const policyId = opt ? opt.value : '';
+
+    if (!policyId) {
+        window.isBillInsured = false;
+        window.currentPatientCopay = 0;
+        breakdown.classList.add('d-none');
+        const amount   = parseFloat(document.getElementById('amount').value) || 0;
+        const discount = parseFloat(document.getElementById('discount').value) || 0;
+        const taxToggle = document.getElementById('tax_toggle');
+        const taxPercentInput = document.getElementById('tax_percent');
+        let taxPct = (taxToggle && taxToggle.checked) ? (parseFloat(taxPercentInput.value) || 0) : 0;
+        const grossTotal = Math.max(amount - discount, 0) * (1 + (taxPct / 100));
+        if (document.getElementById('payment_status').value === 'paid') {
+            document.getElementById('paid_amount').value = grossTotal.toFixed(2);
+        }
+        return;
+    }
+
+    const coverageType = opt.getAttribute('data-coverage-type') || 'partial';
+    const coveragePercent = parseFloat(opt.getAttribute('data-coverage-percent')) || 80;
+    const copayAmount = parseFloat(opt.getAttribute('data-copay-amount')) || 0;
+    const remainingBenefit = parseFloat(opt.getAttribute('data-remaining-benefit')) || 999999999;
+    const planName = opt.getAttribute('data-plan') || '';
+    const providerName = opt.getAttribute('data-provider') || '';
+
+    // Calculate current bill total
+    const amount   = parseFloat(document.getElementById('amount').value) || 0;
+    const discount = parseFloat(document.getElementById('discount').value) || 0;
+    const taxToggle = document.getElementById('tax_toggle');
+    const taxPercentInput = document.getElementById('tax_percent');
+    let taxPct = 0;
+    if (taxToggle && taxToggle.checked) {
+        taxPct = parseFloat(taxPercentInput.value) || 0;
+    }
+    const subtotal = Math.max(amount - discount, 0);
+    const taxAmt = subtotal * (taxPct / 100);
+    const grossTotal = subtotal + taxAmt;
+
+    let insurerShare = 0;
+    let patientCopay = grossTotal;
+
+    if (coverageType === 'full') {
+        insurerShare = grossTotal;
+        patientCopay = 0;
+    } else if (coverageType === 'zero') {
+        insurerShare = 0;
+        patientCopay = grossTotal;
+    } else {
+        // Partial coverage
+        let calculated = grossTotal * (coveragePercent / 100);
+        insurerShare = Math.max(0, calculated - copayAmount);
+        patientCopay = Math.max(0, grossTotal - insurerShare);
+    }
+
+    if (insurerShare > remainingBenefit) {
+        const excess = insurerShare - remainingBenefit;
+        insurerShare = remainingBenefit;
+        patientCopay += excess;
+    }
+
+    window.isBillInsured = true;
+    window.currentPatientCopay = patientCopay;
+
+    breakdown.classList.remove('d-none');
+    document.getElementById('disp_plan_name').textContent = `${providerName} (${planName} - ${coveragePercent}%)`;
+    document.getElementById('disp_insurer_share').textContent = '$' + insurerShare.toFixed(2);
+    document.getElementById('disp_patient_copay').textContent = '$' + patientCopay.toFixed(2);
+
+    // If payment status is 'paid', prefill paid_amount with patient copay
+    const status = document.getElementById('payment_status').value;
+    if (status === 'paid') {
+        document.getElementById('paid_amount').value = patientCopay.toFixed(2);
+    } else if (status === 'partial') {
+        checkPaidAmount();
+    }
+}
+
+function filterInsuranceCards() {
+    const patientSelect = document.querySelector('select[name="patient_id"]');
+    const insuranceSelect = document.getElementById('patient_insurance_id');
+    if (!patientSelect || !insuranceSelect) return;
+
+    const selectedPatientId = patientSelect.value;
+    let hasAvailable = false;
+
+    for (let i = 0; i < insuranceSelect.options.length; i++) {
+        const opt = insuranceSelect.options[i];
+        const cardPatientId = opt.getAttribute('data-patient-id');
+        if (!opt.value) {
+            opt.style.display = '';
+        } else if (selectedPatientId && cardPatientId == selectedPatientId) {
+            opt.style.display = '';
+            hasAvailable = true;
+        } else {
+            opt.style.display = 'none';
+        }
+    }
+
+    const currentOpt = insuranceSelect.options[insuranceSelect.selectedIndex];
+    if (currentOpt && currentOpt.value && currentOpt.getAttribute('data-patient-id') != selectedPatientId) {
+        insuranceSelect.value = '';
+    }
+
+    const helpText = document.getElementById('insurance_help_text');
+    if (helpText) {
+        if (selectedPatientId && hasAvailable) {
+            helpText.textContent = "Eligible insurance policy found for this patient. Select to apply coverage.";
+            helpText.className = "text-success small fw-semibold d-block mt-1";
+        } else if (selectedPatientId) {
+            helpText.textContent = "No active insurance policies registered for this patient (Self-Pay).";
+            helpText.className = "text-muted small d-block mt-1";
+        } else {
+            helpText.textContent = "Select an active insurance card to automatically calculate insurer coverage and patient copay.";
+            helpText.className = "text-muted small d-block mt-1";
+        }
+    }
+
+    calculateInsuranceCoverage();
 }
 
 function checkPaidAmount() {
@@ -239,9 +434,10 @@ function checkPaidAmount() {
 
     const paidInput = document.getElementById('paid_amount');
     let paidVal = parseFloat(paidInput.value) || 0;
-    
-    if (paidVal > total) {
-        paidInput.value = total.toFixed(2);
+    const cap = window.isBillInsured ? window.currentPatientCopay : total;
+
+    if (paidVal > cap) {
+        paidInput.value = cap.toFixed(2);
     }
 }
 
@@ -264,6 +460,7 @@ function togglePaymentStatus() {
     const subtotal = Math.max(amount - discount, 0);
     const taxAmt = subtotal * (taxPct / 100);
     const total    = subtotal + taxAmt;
+    const maxPayable = window.isBillInsured ? window.currentPatientCopay : total;
 
     if (status === 'pending') {
         paidInput.value = 0;
@@ -280,23 +477,23 @@ function togglePaymentStatus() {
         accountSelect.required = false;
         accountLabel.innerHTML = 'Destination Account';
     } else if (status === 'paid') {
-        paidInput.value = total.toFixed(2);
+        paidInput.value = maxPayable.toFixed(2);
         paidInput.disabled = false;
         paidInput.readOnly = true;
-        paidInput.required = true;
+        paidInput.required = maxPayable > 0;
         
-        methodSelect.disabled = false;
-        methodSelect.required = true;
+        methodSelect.disabled = maxPayable <= 0;
+        methodSelect.required = maxPayable > 0;
         
-        accountSelect.disabled = false;
-        accountSelect.required = true;
-        accountLabel.innerHTML = 'Destination Account <span class="text-danger">*</span>';
+        accountSelect.disabled = maxPayable <= 0;
+        accountSelect.required = maxPayable > 0;
+        accountLabel.innerHTML = maxPayable > 0 ? 'Destination Account <span class="text-danger">*</span>' : 'Destination Account';
     } else if (status === 'partial') {
         paidInput.disabled = false;
         paidInput.readOnly = false;
-        paidInput.required = true;
-        if (parseFloat(paidInput.value) === 0 || parseFloat(paidInput.value) >= total) {
-            paidInput.value = (total / 2).toFixed(2); // Default to half of total
+        paidInput.required = maxPayable > 0;
+        if (parseFloat(paidInput.value) === 0 || parseFloat(paidInput.value) >= maxPayable) {
+            paidInput.value = (maxPayable / 2).toFixed(2);
         }
         
         methodSelect.disabled = false;
@@ -336,16 +533,77 @@ $(document).ready(function() {
 
     let loadedServices = [];
     let isManuallyModified = false;
+    let currentAjaxReq = null;
+    let requestSeq = 0;
 
     $('#amount').on('input', function() {
         isManuallyModified = true;
     });
 
+    // D1 Fix: Load appointments for the selected patient via AJAX (no cross-patient data pre-rendered).
+    // previousPatientAppointmentsReq tracks in-flight patient-appointments requests.
+    let previousPatientAppointmentsReq = null;
+
+    function filterAppointments(isLoad = false, preselectAptId = null) {
+        const patientId = $('select[name="patient_id"]').val();
+        const aptSelect = $('select[name="appointment_id"]');
+
+        // Clear existing options (keep only the blank "No Appointment" placeholder).
+        aptSelect.find('option:not([value=""])').remove();
+        aptSelect.val('').trigger('change.select2');
+
+        if (!patientId) {
+            if (!isLoad) {
+                loadAppointmentServices();
+            }
+            return;
+        }
+
+        if (previousPatientAppointmentsReq) {
+            previousPatientAppointmentsReq.abort();
+            previousPatientAppointmentsReq = null;
+        }
+
+        previousPatientAppointmentsReq = $.ajax({
+            url: '{{ route("bills.patient_appointments") }}',
+            data: { patient_id: patientId },
+            success: function(appointments) {
+                appointments.forEach(function(apt) {
+                    const opt = $('<option>')
+                        .val(apt.id)
+                        .attr('data-patient-id', apt.patient_id)
+                        .text(apt.label);
+                    aptSelect.append(opt);
+                });
+
+                // Re-select pre-existing value if still valid for this patient.
+                if (preselectAptId) {
+                    aptSelect.val(preselectAptId).trigger('change.select2');
+                } else if (!isLoad) {
+                    aptSelect.trigger('change.select2');
+                }
+            },
+            error: function(xhr) {
+                if (xhr.statusText !== 'abort') {
+                    console.warn('Could not load appointments for patient:', xhr);
+                }
+            },
+            complete: function() {
+                previousPatientAppointmentsReq = null;
+            }
+        });
+    }
+
     // Handle AJAX fetch for billable services
     function loadAppointmentServices() {
         const patientId = $('select[name="patient_id"]').val();
+        const appointmentId = $('select[name="appointment_id"]').val();
 
-        if (!patientId) {
+        if (!patientId && !appointmentId) {
+            if (currentAjaxReq) {
+                currentAjaxReq.abort();
+                currentAjaxReq = null;
+            }
             $('#billable_services_section').addClass('d-none');
             $('#billable_services_body').empty();
             $('#service_hidden_inputs').empty();
@@ -353,13 +611,28 @@ $(document).ready(function() {
             return;
         }
 
-        $.ajax({
+        // Abort previous in-flight request to prevent race conditions
+        if (currentAjaxReq) {
+            currentAjaxReq.abort();
+        }
+
+        const seq = ++requestSeq;
+        const reqData = {};
+        if (patientId) reqData.patient_id = patientId;
+        if (appointmentId) {
+            reqData.appointment_id = appointmentId;
+        } else {
+            reqData.scope = 'all';
+        }
+
+        currentAjaxReq = $.ajax({
             url: "{{ route('bills.appointment_services') }}",
             type: 'GET',
-            data: {
-                patient_id: patientId
-            },
+            data: reqData,
             success: function(response) {
+                if (seq !== requestSeq) return; // Discard stale response
+                currentAjaxReq = null;
+
                 if (response.success && response.services && response.services.length > 0) {
                     loadedServices = response.services;
                     $('#billable_services_section').removeClass('d-none');
@@ -401,14 +674,14 @@ $(document).ready(function() {
                                 <div class="table-responsive">
                                     <table class="table table-sm table-hover align-middle mb-0">
                                         <thead class="table-light" style="font-size: 0.8rem;">
-                                            <tr>
-                                                <th style="width: 40px;" class="text-center">#</th>
-                                                <th>Service / Test Name</th>
-                                                <th style="width: 140px;">Status</th>
-                                                <th class="text-end pe-3" style="width: 155px;">Amount ($)</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>`;
+                                             <tr>
+                                                 <th style="width: 40px;" class="text-center">#</th>
+                                                 <th>Service / Test Name</th>
+                                                 <th style="width: 140px;">Status</th>
+                                                 <th class="text-end pe-3" style="width: 155px;">Amount ($)</th>
+                                             </tr>
+                                         </thead>
+                                         <tbody>`;
 
                             items.forEach(item => {
                                 const svc = item.svc;
@@ -418,31 +691,34 @@ $(document).ready(function() {
                                 const rowClass = (svc.is_paid || svc.is_billed) ? 'table-light opacity-75' : '';
 
                                 sectionsHtml += `
-                                            <tr class="${rowClass}">
-                                                <td class="text-center">
-                                                    <input type="checkbox" class="form-check-input service-checkbox" data-index="${index}" data-cost="${svc.cost}" ${isChecked} ${svc.is_paid || svc.is_billed ? 'disabled' : ''}>
-                                                </td>
-                                                <td class="fw-semibold text-dark">${svc.name}</td>
-                                                <td><span class="badge ${statusBadge}">${svc.status_note || 'Available'}</span></td>
-                                                <td class="text-end pe-3" style="width: 140px;">
-                                                    <div class="input-group input-group-sm justify-content-end">
-                                                        <span class="input-group-text py-0 px-1 bg-light text-muted fw-semibold">$</span>
-                                                        <input type="number" step="0.01" min="0" 
-                                                               class="form-control form-control-sm text-end fw-bold service-cost-input" 
-                                                               style="max-width: 90px;" 
-                                                               data-index="${index}" 
-                                                               value="${parseFloat(svc.cost || 0).toFixed(2)}" 
-                                                               ${svc.is_paid || svc.is_billed ? 'disabled' : ''}>
-                                                    </div>
-                                                </td>
-                                            </tr>`;
+                                             <tr class="${rowClass}">
+                                                 <td class="text-center">
+                                                     <input type="checkbox" class="form-check-input service-checkbox" data-index="${index}" data-cost="${svc.cost}" ${isChecked} ${svc.is_paid || svc.is_billed ? 'disabled' : ''}>
+                                                 </td>
+                                                 <td class="fw-semibold text-dark">
+                                                     ${svc.name}
+                                                     ${svc.appointment_id ? '<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-2"><i class="fa-regular fa-calendar-check me-1"></i>' + (svc.appointment_label || ('APT-' + svc.appointment_id)) + '</span>' : '<span class="badge bg-light text-muted border ms-2">Direct / Walk-in</span>'}
+                                                 </td>
+                                                 <td><span class="badge ${statusBadge}">${svc.status_note || 'Available'}</span></td>
+                                                 <td class="text-end pe-3" style="width: 140px;">
+                                                     <div class="input-group input-group-sm justify-content-end">
+                                                         <span class="input-group-text py-0 px-1 bg-light text-muted fw-semibold">$</span>
+                                                         <input type="number" step="0.01" min="0" 
+                                                                class="form-control form-control-sm text-end fw-bold service-cost-input" 
+                                                                style="max-width: 90px;" 
+                                                                data-index="${index}" 
+                                                                value="${parseFloat(svc.cost || 0).toFixed(2)}" 
+                                                                ${svc.is_paid || svc.is_billed ? 'disabled' : ''}>
+                                                     </div>
+                                                 </td>
+                                             </tr>`;
                             });
 
                             sectionsHtml += `
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>`;
+                                         </tbody>
+                                     </table>
+                                 </div>
+                             </div>`;
                         }
                     });
 
@@ -454,11 +730,19 @@ $(document).ready(function() {
                     $('#billable_services_body').empty();
                     $('#service_hidden_inputs').empty();
                     loadedServices = [];
+                    if (!isManuallyModified) {
+                        $('#amount').val('0.00');
+                        calcTotal();
+                    }
                 }
             },
-            error: function() {
+            error: function(xhr, status) {
+                if (status === 'abort' || seq !== requestSeq) return;
+                currentAjaxReq = null;
                 $('#billable_services_section').addClass('d-none');
                 $('#billable_services_body').empty();
+                $('#service_hidden_inputs').empty();
+                loadedServices = [];
             }
         });
     }
@@ -480,6 +764,7 @@ $(document).ready(function() {
         let checkedCount = 0;
         let selectedItems = [];
         let labReportCosts = {};
+        let selectedApptId = null;
 
         $('.service-checkbox:checked').each(function() {
             const index = $(this).data('index');
@@ -496,11 +781,12 @@ $(document).ready(function() {
                     id: svc.id,
                     lab_test_id: svc.lab_test_id || null,
                     name: svc.name,
-                    amount: cost
+                    amount: cost,
+                    appointment_id: svc.appointment_id || null
                 });
 
                 if (svc.type === 'consultation') {
-                    hiddenInputs += `<input type="hidden" name="appointment_id" value="${svc.id}">`;
+                    selectedApptId = svc.id;
                 } else if (svc.type === 'lab') {
                     const lrId = svc.lab_report_id || svc.id;
                     labReportCosts[lrId] = (labReportCosts[lrId] || 0) + cost;
@@ -542,13 +828,87 @@ $(document).ready(function() {
 
     // Listeners
     $('select[name="patient_id"]').on('change', function() {
+        filterAppointments();
+        filterInsuranceCards();
+        loadAppointmentServices();
+    });
+
+    $('select[name="appointment_id"]').on('change', function() {
+        const selectedOption = $(this).find('option:selected');
+        const aptPatientId = selectedOption.data('patient-id');
+        if (aptPatientId) {
+            const currentPatientId = $('select[name="patient_id"]').val();
+            if (currentPatientId != aptPatientId) {
+                $('select[name="patient_id"]').val(aptPatientId).trigger('change.select2');
+                filterInsuranceCards();
+            }
+        }
         loadAppointmentServices();
     });
 
     // Run once on page load (e.g. if loaded with pre-filled inputs)
-    if ($('select[name="patient_id"]').val()) {
+    // D1 Fix: Patient and appointment selectors are now fully AJAX-driven.
+    // The controller pre-resolves ?appointment_id=X to its owning patient_id ($preselectedPatientId)
+    // so the patient selector is pre-selected server-side. The JS then loads that patient's
+    // eligible appointments via AJAX and preselects the appointment if one is in the URL.
+    filterInsuranceCards();
+    const initialPatientId = $('select[name="patient_id"]').val();
+    const initialAptId = {{ request('appointment_id') ? (int)request('appointment_id') : 'null' }};
+
+    if (initialPatientId) {
+        // Patient already selected — load their eligible appointments and preselect initialAptId if present.
+        filterAppointments(true, initialAptId);
         loadAppointmentServices();
     }
+
+    // ── Phase 4: Over-Limit Discount Confirmation Interceptor ──────────────────
+    (function() {
+        const form = document.getElementById('billForm');
+        if (!form) return;
+
+        const limitAttr = form.getAttribute('data-discount-limit');
+        const limitPct  = (limitAttr && limitAttr !== 'null') ? parseFloat(limitAttr) : null;
+
+        // If user has no limit or is high-authority, skip interception entirely
+        if (limitPct === null) return;
+
+        let confirmed = false;
+
+        form.addEventListener('submit', function(e) {
+            if (confirmed) return; // already confirmed via modal
+
+            const amount   = parseFloat(document.getElementById('amount')?.value) || 0;
+            const discount = parseFloat(document.getElementById('discount')?.value) || 0;
+
+            if (discount <= 0 || amount <= 0) return;
+
+            const pct = (discount / amount) * 100;
+            if (pct <= limitPct) return; // within limit — allow normal submission
+
+            e.preventDefault();
+            e.stopImmediatePropagation();
+
+            Swal.fire({
+                icon: 'warning',
+                title: 'Discount Exceeds Your Authorization',
+                html: `The entered discount of <strong>$${discount.toFixed(2)} (${pct.toFixed(1)}%)</strong> exceeds your authorized limit of <strong>${limitPct}%</strong>.<br><br>Submitting will place this bill in <em>Pending Manager Approval</em> status. No accounting entries or payments will be posted until a manager approves.`,
+                showCancelButton: true,
+                confirmButtonText: '<i class="fa-solid fa-paper-plane me-1"></i> Submit for Approval',
+                cancelButtonText: '<i class="fa-solid fa-arrow-left me-1"></i> Go Back / Correct Discount',
+                confirmButtonColor: '#1976d2',
+                cancelButtonColor: '#6c757d',
+                reverseButtons: false,
+                allowOutsideClick: false,
+            }).then(function(result) {
+                if (result.isConfirmed) {
+                    document.getElementById('bill_confirm_discount_approval').value = '1';
+                    confirmed = true;
+                    form.submit();
+                }
+                // else: user chose "Go Back" — form stays open and editable
+            });
+        }, true); // capture phase to intercept before other handlers
+    })();
 });
 </script>
 @endpush

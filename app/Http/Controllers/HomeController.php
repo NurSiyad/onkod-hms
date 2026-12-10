@@ -49,7 +49,7 @@ class HomeController extends Controller
                 'today_appointments'   => Appointment::where('staff_id', $doctorStaffId)->whereDate('appointment_date', Carbon::today())->count(),
                 'pending_appointments' => Appointment::where('staff_id', $doctorStaffId)->where('status', 'pending')->count(),
                 'total_revenue'        => app(\App\Services\FinancialBalanceService::class)->getBillIncome(),
-                'pending_bills'        => Bill::whereColumn('paid_amount', '<', 'total')->count(),
+                'pending_bills'        => Bill::whereColumn('paid_amount', '<', 'total')->whereNotIn('payment_status', ['rejected', 'cancelled', 'paid'])->count(),
                 'available_beds'       => Bed::where('status', 'available')->count(),
                 'low_stock_medicines'  => Medicine::where('stock', '<=', 10)->where('status', 1)->count(),
 
@@ -70,7 +70,7 @@ class HomeController extends Controller
             'today_appointments'   => Appointment::whereDate('appointment_date', Carbon::today())->count(),
             'pending_appointments' => Appointment::where('status', 'pending')->count(),
             'total_revenue'        => app(\App\Services\FinancialBalanceService::class)->getBillIncome(),
-            'pending_bills'        => Bill::whereColumn('paid_amount', '<', 'total')->count(),
+            'pending_bills'        => Bill::whereColumn('paid_amount', '<', 'total')->whereNotIn('payment_status', ['rejected', 'cancelled', 'paid'])->count(),
             'available_beds'       => Bed::where('status', 'available')->count(),
             'low_stock_medicines'  => Medicine::where('stock', '<=', 10)->where('status', 1)->count(),
 

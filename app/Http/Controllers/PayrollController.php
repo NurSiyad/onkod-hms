@@ -51,7 +51,7 @@ class PayrollController extends Controller
         $year  = $request->get('year', Carbon::now()->year);
 
         $staffList = Staff::where('status', 1)->with(['department', 'shift'])->orderBy('first_name')->get();
-        $accounts  = Account::where('is_active', true)->orWhereNull('is_active')->get();
+        $accounts  = Account::selectableActive()->get();
 
         // ── Advance monthly installment per staff ────────────────────────────────
         // Instead of total advance balance, calculate the scheduled monthly installment
@@ -208,9 +208,7 @@ class PayrollController extends Controller
         $payroll->load(['staff.department', 'processedBy', 'account', 'expenseAccount', 'payments.createdBy', 'payments.account', 'payments.expenseAccount']);
 
         // 1. Source Accounts (Cash / Bank / Payment Methods)
-        $accounts = Account::where(function ($q) {
-            $q->where('is_active', true)->orWhereNull('is_active');
-        })->orderBy('name')->get();
+        $accounts = Account::selectableActive()->orderBy('name')->get();
 
         // Fallback: If no payment-methods-scoped accounts found, load cash/bank/mobile_money/asset accounts bypassing the scope
         if ($accounts->isEmpty()) {
@@ -219,9 +217,7 @@ class PayrollController extends Controller
                     $q->whereIn('account_type', ['cash', 'bank', 'mobile_money', 'asset'])
                       ->orWhereIn('type', ['cash', 'bank', 'mobile_money', 'asset']);
                 })
-                ->where(function ($q) {
-                    $q->where('is_active', true)->orWhereNull('is_active');
-                })
+                ->selectableActive()
                 ->orderBy('name')
                 ->get();
         }
@@ -229,9 +225,7 @@ class PayrollController extends Controller
         // Fallback 2: If still empty, load all active accounts
         if ($accounts->isEmpty()) {
             $accounts = Account::withoutGlobalScope('payment_methods_only')
-                ->where(function ($q) {
-                    $q->where('is_active', true)->orWhereNull('is_active');
-                })
+                ->selectableActive()
                 ->orderBy('name')
                 ->get();
         }
@@ -243,9 +237,7 @@ class PayrollController extends Controller
                 $q->where('account_type', 'expense')
                   ->orWhere('type', 'expense');
             })
-            ->where(function ($q) {
-                $q->where('is_active', true)->orWhereNull('is_active');
-            })
+            ->selectableActive()
             ->orderBy('code')
             ->orderBy('name')
             ->get();
@@ -264,7 +256,7 @@ class PayrollController extends Controller
     public function edit(Payroll $payroll)
     {
         $payroll->load(['staff.department', 'account']);
-        $accounts = Account::where('is_active', true)->orWhereNull('is_active')->get();
+        $accounts = Account::selectableActive()->get();
         return view('hrm.payroll.edit', compact('payroll', 'accounts'));
     }
 
@@ -283,7 +275,18 @@ class PayrollController extends Controller
             'other_deductions'  => 'nullable|numeric|min:0',
             'status'            => 'required|string|in:processed,paid',
             'payment_method'    => 'nullable|string',
-            'account_id'        => 'nullable|exists:accounts,id',
+            'account_id'        => [
+                'nullable',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    if (!empty($value)) {
+                        $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                        if ($acc && !$acc->isOperationalActive()) {
+                            $fail("The selected payment account is {$acc->status} and cannot be used.");
+                        }
+                    }
+                },
+            ],
             'notes'             => 'nullable|string',
         ]);
 
@@ -379,8 +382,26 @@ class PayrollController extends Controller
         $request->validate([
             'payment_date'       => 'nullable|date',
             'payment_method'     => 'required|string',
-            'account_id'         => 'required|exists:accounts,id',
-            'expense_account_id' => 'required|exists:accounts,id',
+            'account_id'         => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected payment account is {$acc->status} and cannot be used.");
+                    }
+                },
+            ],
+            'expense_account_id' => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected expense account is {$acc->status} and cannot be used.");
+                    }
+                },
+            ],
             'payment_amount'     => ['required', 'numeric', 'min:0.01', 'max:' . $outstanding],
             'pv_serial_number'   => 'nullable|string|max:100|unique:payroll_payments,pv_serial_number',
             'notes'              => 'nullable|string',

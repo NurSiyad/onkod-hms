@@ -37,6 +37,10 @@ trait HasTransactionDetails
             'vendor_payment'              => 'Vendor Payment',
             'purchase_invoice'            => 'Purchase Invoice',
             'billing', 'bill'             => 'Patient Billing Transaction',
+            'billing_payment'             => 'Patient Bill Payment',
+            'discount_adjustment'         => 'Discount Expense Reclassification',
+            'discount_adjustment_reversal'=> 'Discount Adjustment Reversal',
+            'insurance_bad_debt_writeoff' => 'Insurance Claim Bad Debt Write-Off',
             'pharmacy_sale'               => 'Pharmacy Sale',
             'salary_advance'              => 'Salary Advance Disbursement',
             'financial_account_deposit', 'deposit' => 'Account Deposit',
@@ -192,6 +196,21 @@ trait HasTransactionDetails
             if (in_array($module, ['billing', 'bill', 'billing_payment'])) {
                 $b = Bill::with('patient')->find($id);
                 if ($b && $b->patient) return "Patient: {$b->patient->first_name} {$b->patient->last_name}";
+            }
+            if (in_array($module, ['discount_adjustment', 'discount_adjustment_reversal'])) {
+                $drq = \App\Models\DiscountRequest::with(['bill.patient', 'pharmacySale.patient'])->find($id);
+                $patient = $drq?->bill?->patient ?? $drq?->pharmacySale?->patient;
+                if ($patient) {
+                    return "Patient: {$patient->first_name} {$patient->last_name}";
+                }
+            }
+            if ($module === 'insurance_bad_debt_writeoff') {
+                $b = Bill::with('patient')->find($id);
+                if ($b && $b->patient) return "Patient: {$b->patient->first_name} {$b->patient->last_name}";
+                $claim = \App\Models\InsuranceClaim::with(['bill.patient', 'pharmacySale.patient', 'patientInsurance.patient'])->find($id);
+                if ($claim && $claim->patient) {
+                    return "Patient: {$claim->patient->first_name} {$claim->patient->last_name}";
+                }
             }
             if ($module === 'pharmacy_sale') {
                 $ps = PharmacySale::with('patient')->find($id);

@@ -79,6 +79,7 @@
                     </div>
 
                     <!-- Technician -->
+                    @if(!auth()->user()->isDoctor())
                     <div class="col-md-6">
                         <label for="technician_id" class="form-label fw-semibold">Assigned Technician</label>
                         <select name="technician_id" id="technician_id" class="form-select select2">
@@ -90,13 +91,7 @@
                             @endforeach
                         </select>
                     </div>
-
-                    <!-- Cost -->
-                    <div class="col-md-6">
-                        <label for="cost" class="form-label fw-semibold">Cost ($)</label>
-                        <input type="number" step="0.01" name="cost" id="cost" class="form-control" 
-                               value="{{ old('cost', 0) }}" placeholder="0.00">
-                    </div>
+                    @endif
 
                     <!-- Clinical Notes -->
                     <div class="col-12">

@@ -69,7 +69,9 @@
         <div class="d-flex justify-content-between align-items-center mb-4">
             <h2 class="fw-bold text-dark mb-0">
                 <i class="fa-solid fa-x-ray text-danger me-2"></i> Request: {{ $radiology->request_number }}
-                @if($radiology->status == 'pending')
+                @if(!$radiology->is_released)
+                    <span class="badge bg-secondary fs-6 align-middle ms-2"><i class="fa-solid fa-lock me-1"></i> Waiting Release</span>
+                @elseif($radiology->status == 'pending')
                     <span class="badge bg-warning text-dark fs-6 align-middle ms-2">Pending</span>
                 @elseif($radiology->status == 'in_progress')
                     <span class="badge bg-info text-dark fs-6 align-middle ms-2">In Progress</span>
@@ -92,6 +94,12 @@
         @if(session('success'))
             <div class="alert alert-success alert-dismissible fade show shadow-sm mb-4" role="alert">
                 <i class="fa-solid fa-circle-check me-2"></i> {{ session('success') }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        @endif
+        @if(session('error'))
+            <div class="alert alert-danger alert-dismissible fade show shadow-sm mb-4" role="alert">
+                <i class="fa-solid fa-triangle-exclamation me-2"></i> {{ session('error') }}
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         @endif
@@ -153,10 +161,12 @@
                                             <div style="word-break:break-word">{{ $technicianName }} ({{ $technicianRole }})</div>
                                         </td>
                                     </tr>
+                                    @if(!auth()->user()->isDoctor())
                                     <tr>
                                         <td class="text-muted py-1">Cost:</td>
                                         <td class="fw-semibold py-1">${{ number_format($radiology->cost, 2) }}</td>
                                     </tr>
+                                    @endif
                                     @if(auth()->user()->hasPermission('radiology.payment_status'))
                                     <tr>
                                         <td class="text-muted py-1">Payment:</td>
@@ -253,11 +263,39 @@
 
             </div>{{-- /col-lg-8 --}}
 
-            {{-- Sidebar Actions (remains fully unchanged) --}}
+            {{-- Sidebar Actions --}}
             <div class="col-lg-4">
+                @php
+                    $isReceptionistRole = auth()->user()->isReceptionist() && !auth()->user()->isAdmin() && !auth()->user()->isRootAdmin();
+                    $isTechRole = auth()->user()->isRadiologyTechnician() && !auth()->user()->isAdmin() && !auth()->user()->isRootAdmin();
+                    $canReleaseRadiology = auth()->user()->isRootAdmin() || auth()->user()->isAdmin() || ($isReceptionistRole && !auth()->user()->isDoctor() && !$isTechRole);
+                    $techCanProcess = !$isTechRole || $radiology->is_released;
+                    $canProcessResults = !$isReceptionistRole && $techCanProcess && (auth()->user()->isAdmin() || auth()->user()->hasPermission('radiology.result'));
+                    $canUpdateProcessingStatus = !$isReceptionistRole && $techCanProcess && auth()->user()->canShowAction('radiology.complete');
+                    $canEditRadiology = $techCanProcess && auth()->user()->canShowAction('radiology.edit');
+                    $canDeleteRadiology = $techCanProcess && auth()->user()->canShowAction('radiology.delete');
+                @endphp
+
+                {{-- Explicit Release to Radiology (Receptionist / Admin only, requires valid Bill, payment not required) --}}
+                @if(!$radiology->is_released && $radiology->bill_id && $canReleaseRadiology)
+                <div class="card shadow-sm border-0 rounded-3 mb-4">
+                    <div class="card-header bg-white py-3 border-0">
+                        <h6 class="fw-bold text-dark mb-0"><i class="fa-solid fa-paper-plane me-2 text-success"></i> Release to Radiology</h6>
+                    </div>
+                    <div class="card-body pt-0">
+                        <p class="small text-muted mb-3">A valid bill is linked to this request. Release it so the Radiology department can view and process it.</p>
+                        <form action="{{ route('radiology.release', $radiology) }}" method="POST" class="release-rad-form">
+                            @csrf
+                            <button type="button" class="btn btn-success btn-sm w-100 text-white release-rad-btn" data-request-number="{{ $radiology->request_number }}">
+                                <i class="fa-solid fa-paper-plane me-1"></i> Release to Radiology
+                            </button>
+                        </form>
+                    </div>
+                </div>
+                @endif
 
                 {{-- Complete Report Form --}}
-                @if($radiology->status != 'completed')
+                @if($radiology->status != 'completed' && $canProcessResults)
                 <div class="card shadow-sm border-0 rounded-3 mb-4">
                     <div class="card-header bg-white py-3 border-0">
                         <h6 class="fw-bold text-dark mb-0"><i class="fa-solid fa-clipboard-check me-2 text-danger"></i> Enter Report Results</h6>
@@ -298,39 +336,32 @@
                 @endif
 
                 {{-- Quick Progress Status Updates --}}
-                @if($radiology->status == 'pending')
+                @if($radiology->status == 'pending' && $canUpdateProcessingStatus)
                 <div class="card shadow-sm border-0 rounded-3 mb-4">
                     <div class="card-header bg-white py-3 border-0">
                         <h6 class="fw-bold text-dark mb-0"><i class="fa-solid fa-spinner me-2 text-danger"></i> Manage Request</h6>
                     </div>
                     <div class="card-body pt-0">
-                        <form action="{{ route('radiology.update', $radiology) }}" method="POST">
-                            @csrf
-                            @method('PUT')
-                            <input type="hidden" name="service_type" value="{{ $radiology->service_type }}">
-                            <input type="hidden" name="service_name" value="{{ $radiology->service_name }}">
-                            <input type="hidden" name="request_date" value="{{ $radiology->request_date }}">
-                            <input type="hidden" name="status" value="in_progress">
-                            <button type="submit" class="btn btn-outline-info btn-sm w-100 text-dark">
-                                <i class="fa-solid fa-play me-1"></i> Mark as In Progress
-                            </button>
-                        </form>
+                        <button type="button" class="btn btn-outline-info btn-sm w-100 text-dark" id="showMarkInProgressBtn" data-url="{{ route('radiology.updateStatus', $radiology) }}">
+                            <i class="fa-solid fa-play me-1"></i> Mark as In Progress
+                        </button>
                     </div>
                 </div>
                 @endif
 
-                {{-- Admin Actions --}}
+                {{-- Admin / Authorized Actions --}}
+                @if($canEditRadiology || $canDeleteRadiology)
                 <div class="card shadow-sm border-0 rounded-3">
                     <div class="card-header bg-white py-3 border-0">
                         <h6 class="fw-bold text-dark mb-0"><i class="fa-solid fa-screwdriver-wrench me-2 text-danger"></i> Actions</h6>
                     </div>
                     <div class="card-body pt-0 d-flex flex-column gap-2">
-                        @if(auth()->user()->canShowAction('radiology.edit'))
+                        @if($canEditRadiology)
                         <a href="{{ route('radiology.edit', $radiology) }}" class="btn btn-outline-secondary btn-sm text-start">
                             <i class="fa-solid fa-pen me-2"></i> Edit Request
                         </a>
                         @endif
-                        @if(auth()->user()->canShowAction('radiology.delete'))
+                        @if($canDeleteRadiology)
                         <form action="{{ route('radiology.destroy', $radiology) }}" method="POST" class="delete-form">
                             @csrf
                             @method('DELETE')
@@ -341,6 +372,7 @@
                         @endif
                     </div>
                 </div>
+                @endif
 
             </div>{{-- /col-lg-4 --}}
         </div>{{-- /row --}}
@@ -1727,6 +1759,30 @@
 @push('scripts')
 <script>
 $(document).ready(function() {
+    // Release Confirmation (matching Lab release confirmation pattern)
+    $(document).on('click', '.release-rad-btn', function(e) {
+        e.preventDefault();
+        const btn = $(this);
+        const form = btn.closest('form');
+        if (btn.data('submitting')) return;
+        const reqNo = btn.data('request-number') || '';
+        Swal.fire({
+            title: reqNo ? `Release Radiology Request #${reqNo}?` : 'Release Radiology Request?',
+            text: 'Are you sure you want to release this radiology request to the Radiology department?',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Yes, Release',
+            cancelButtonText: 'Cancel',
+            confirmButtonColor: '#198754',
+            cancelButtonColor: '#6c757d',
+        }).then((result) => {
+            if (result.isConfirmed) {
+                btn.data('submitting', true).prop('disabled', true).html('<i class="fa-solid fa-spinner fa-spin me-1"></i> Releasing...');
+                form.submit();
+            }
+        });
+    });
+
     // Delete Confirmation
     $('.delete-btn').on('click', function(e) {
         e.preventDefault();
@@ -1742,6 +1798,30 @@ $(document).ready(function() {
         }).then((result) => {
             if (result.isConfirmed) {
                 form.submit();
+            }
+        });
+    });
+
+    // Status Update (Mark as In Progress via dedicated updateStatus endpoint)
+    $('#showMarkInProgressBtn').on('click', function() {
+        const btn = $(this);
+        const url = btn.data('url');
+        btn.prop('disabled', true);
+        $.ajax({
+            url: url,
+            type: 'POST',
+            data: { _token: '{{ csrf_token() }}', status: 'in_progress' },
+            success: function(res) {
+                if (res && res.success) {
+                    window.location.reload();
+                } else {
+                    btn.prop('disabled', false);
+                }
+            },
+            error: function(xhr) {
+                btn.prop('disabled', false);
+                const msg = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Could not update status.';
+                Swal.fire({ icon: 'error', title: 'Unauthorized / Failed', text: msg });
             }
         });
     });

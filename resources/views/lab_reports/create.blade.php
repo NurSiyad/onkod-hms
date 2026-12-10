@@ -74,7 +74,7 @@
                                 <optgroup label="{{ $category }}">
                                     @foreach($tests as $test)
                                         <option value="{{ $test->id }}" {{ in_array($test->id, old('lab_test_ids', [])) ? 'selected' : '' }}>
-                                            {{ $test->name }} (${{ number_format($test->cost, 2) }})
+                                            {{ $test->name }} @if(auth()->user()->canViewLabPrices()) (${{ number_format($test->cost, 2) }}) @endif
                                         </option>
                                     @endforeach
                                 </optgroup>
@@ -268,6 +268,33 @@
     background-color: color-mix(in srgb, var(--accent-red, #d32f2f) 20%, var(--dm-surface, #1f2937)) !important;
     border-color: color-mix(in srgb, var(--accent-red, #d32f2f) 40%, var(--dm-border, #374151)) !important;
 }
+[data-theme="dark"] #bulkLabTestPickerModal .modal-content {
+    background-color: var(--dm-surface, #1f2937);
+    color: var(--dm-text, #f9fafb);
+}
+[data-theme="dark"] #bulkLabTestPickerModal .modal-body {
+    background-color: var(--dm-surface, #1f2937);
+}
+[data-theme="dark"] #bulkLabTestPickerModal .modal-footer {
+    background-color: var(--dm-surface, #1f2937);
+    border-color: var(--dm-border, #374151);
+}
+[data-theme="dark"] #bulkLabTestPickerModal .input-group-text,
+[data-theme="dark"] #bulkLabTestPickerModal #bulkLabSearchInput {
+    background-color: var(--dm-surface2, #2d3748) !important;
+    border-color: var(--dm-border, #374151) !important;
+    color: var(--dm-text, #f9fafb) !important;
+}
+[data-theme="dark"] #bulkLabTestPickerModal .form-check-label {
+    color: var(--dm-text, #f9fafb) !important;
+}
+[data-theme="dark"] #bulkLabTestPickerModal div[style*="background-color: #f8fafc"] {
+    background-color: var(--dm-surface2, #2d3748) !important;
+    border-color: var(--dm-border, #374151) !important;
+}
+[data-theme="dark"] .bulk-category-header span.fw-bold {
+    color: var(--dm-text, #f9fafb) !important;
+}
 </style>
 
 <!-- Bulk Lab Test Picker Modal -->
@@ -343,11 +370,13 @@
                                         {{ $test->name }}
                                     </label>
                                 </div>
+                                @if(auth()->user()->canViewLabPrices())
                                 <div class="flex-shrink-0">
                                     <span class="bulk-test-price-badge">
                                         ${{ number_format($test->cost, 2) }}
                                     </span>
                                 </div>
+                                @endif
                             </div>
                             @endforeach
                         </div>

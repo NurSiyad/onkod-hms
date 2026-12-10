@@ -103,8 +103,11 @@ class Medicine extends Model
                         }
                     }
                 }
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 \Log::error("Failed to sync legacy medicine stock: " . $e->getMessage());
+                if (\Illuminate\Support\Facades\DB::transactionLevel() > 0) {
+                    throw $e;
+                }
             } finally {
                 static::$isSyncing = false;
                 \App\Models\InvItem::$isSyncing = false;
@@ -134,9 +137,15 @@ class Medicine extends Model
         return $this->hasOne(InvItem::class, 'medicine_id');
     }
 
+    public function prescriptionItems()
+    {
+        return $this->hasMany(PrescriptionItem::class, 'medicine_id');
+    }
+
     public function prescriptions()
     {
-        return $this->hasMany(Prescription::class);
+        return $this->belongsToMany(Prescription::class, 'prescription_items', 'medicine_id', 'prescription_id')
+            ->distinct();
     }
 
     /**

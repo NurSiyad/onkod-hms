@@ -166,7 +166,7 @@ class FinReportController extends Controller
 
         $data     = $this->service()->generalLedger($accountId ? (int) $accountId : null, $from, $to);
         $accounts = Account::withoutGlobalScope('payment_methods_only')
-            ->where('is_active', true)->orderBy('code')->get();
+            ->orderBy('code')->get();
 
         return view('finance.reports.general_ledger', compact('data', 'from', 'to', 'is_all', 'accounts', 'accountId'));
     }
@@ -295,7 +295,7 @@ class FinReportController extends Controller
         }
 
         $accounts = Account::withoutGlobalScope('payment_methods_only')
-            ->where('is_active', true)->orderBy('code')->get();
+            ->orderBy('code')->get();
 
         return view('finance.reports.account_ledger', compact('account', 'lines', 'accounts', 'from', 'to', 'is_all', 'accountId', 'openingBalance'));
     }

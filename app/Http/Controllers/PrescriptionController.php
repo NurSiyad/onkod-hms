@@ -55,7 +55,23 @@ class PrescriptionController extends Controller
         $prescriptions = $query->get();
         $medicines     = Medicine::where('status', 1)->where('stock', '>', 0)->get();
         $accounts      = \App\Models\Account::orderBy('name')->get();
-        return view('prescriptions.index', compact('prescriptions', 'medicines', 'accounts'));
+        $discountAccounts = \App\Models\Account::withoutGlobalScope('payment_methods_only')
+            ->where('is_coa_only', true)
+            ->where(function ($q) {
+                $q->where('is_active', true)->orWhereNull('is_active');
+            })
+            ->whereIn('type', ['expense', 'revenue'])
+            ->orderBy('code')
+            ->get();
+
+        $discountService = app(\App\Services\DiscountControlService::class);
+        $userLimit = $discountService->getUserLimit($user);
+        $hasUnlimited = $userLimit
+            ? ($userLimit->max_discount_percent === null)
+            : ($user->isRootAdmin() || $user->role === 'super_admin');
+        $userDiscountLimitPercent = $hasUnlimited ? null : ($userLimit ? (float) $userLimit->max_discount_percent : 0.0);
+
+        return view('prescriptions.index', compact('prescriptions', 'medicines', 'accounts', 'discountAccounts', 'userDiscountLimitPercent'));
     }
 
     public function create()
@@ -127,21 +143,25 @@ class PrescriptionController extends Controller
             })->implode("\n");
         }
 
-        $prescription = Prescription::create([
-            'prescription_number' => Prescription::generateNumber(),
-            'patient_id'          => $request->patient_id,
-            'staff_id'            => $request->staff_id,
-            'appointment_id'      => $request->appointment_id ?: null,
-            'medicines'           => $medicinesText,
-            'notes'               => $request->notes,
-            'prescribed_date'     => $request->prescribed_date,
-            'status'              => 'active',
-        ]);
+        $prescription = \Illuminate\Support\Facades\DB::transaction(function () use ($request, $medicinesText, $hasStructuredItems) {
+            $prescription = Prescription::create([
+                'prescription_number' => Prescription::generateNumber(),
+                'patient_id'          => $request->patient_id,
+                'staff_id'            => $request->staff_id,
+                'appointment_id'      => $request->appointment_id ?: null,
+                'medicines'           => $medicinesText,
+                'notes'               => $request->notes,
+                'prescribed_date'     => $request->prescribed_date,
+                'status'              => 'active',
+            ]);
 
-        // Save structured medication items
-        if ($hasStructuredItems) {
-            $this->syncPrescriptionItems($prescription, $request->input('items', []));
-        }
+            // Save structured medication items
+            if ($hasStructuredItems) {
+                $this->syncPrescriptionItems($prescription, $request->input('items', []));
+            }
+
+            return $prescription;
+        });
 
         if ($request->input('redirect_to') === 'print') {
             return redirect()->route('prescriptions.show', ['prescription' => $prescription->id, 'print' => 'true'])->with('success', 'Prescription created successfully.');
@@ -232,19 +252,21 @@ class PrescriptionController extends Controller
             })->implode("\n");
         }
 
-        $prescription->update([
-            'patient_id'      => $request->patient_id,
-            'staff_id'        => $request->staff_id,
-            'appointment_id'  => $request->appointment_id ?: null,
-            'medicines'       => $medicinesText,
-            'notes'           => $request->notes,
-            'prescribed_date' => $request->prescribed_date,
-        ]);
+        \Illuminate\Support\Facades\DB::transaction(function () use ($request, $prescription, $medicinesText, $hasStructuredItems) {
+            $prescription->update([
+                'patient_id'      => $request->patient_id,
+                'staff_id'        => $request->staff_id,
+                'appointment_id'  => $request->appointment_id ?: null,
+                'medicines'       => $medicinesText,
+                'notes'           => $request->notes,
+                'prescribed_date' => $request->prescribed_date,
+            ]);
 
-        // Sync structured items (delete old → insert new)
-        if ($hasStructuredItems) {
-            $this->syncPrescriptionItems($prescription, $request->input('items', []));
-        }
+            // Sync structured items (delete old → insert new)
+            if ($hasStructuredItems) {
+                $this->syncPrescriptionItems($prescription, $request->input('items', []));
+            }
+        });
 
         return redirect()->route('prescriptions.show', $prescription)->with('success', 'Prescription updated successfully.');
     }
@@ -347,21 +369,25 @@ class PrescriptionController extends Controller
             })->implode("\n");
         }
 
-        $prescription = Prescription::create([
-            'prescription_number' => Prescription::generateNumber(),
-            'patient_id'          => $request->patient_id,
-            'staff_id'            => $request->staff_id,
-            'appointment_id'      => $request->appointment_id ?: null,
-            'medicines'           => $medicinesText,
-            'notes'               => $request->notes,
-            'prescribed_date'     => $request->prescribed_date,
-            'status'              => 'active',
-        ]);
+        $prescription = \Illuminate\Support\Facades\DB::transaction(function () use ($request, $medicinesText, $hasStructuredItems) {
+            $prescription = Prescription::create([
+                'prescription_number' => Prescription::generateNumber(),
+                'patient_id'          => $request->patient_id,
+                'staff_id'            => $request->staff_id,
+                'appointment_id'      => $request->appointment_id ?: null,
+                'medicines'           => $medicinesText,
+                'notes'               => $request->notes,
+                'prescribed_date'     => $request->prescribed_date,
+                'status'              => 'active',
+            ]);
 
-        // Save structured medication items (Queue modal structured path)
-        if ($hasStructuredItems) {
-            $this->syncPrescriptionItems($prescription, $request->input('items', []));
-        }
+            // Save structured medication items (Queue modal structured path)
+            if ($hasStructuredItems) {
+                $this->syncPrescriptionItems($prescription, $request->input('items', []));
+            }
+
+            return $prescription;
+        });
 
         return response()->json([
             'success'         => true,

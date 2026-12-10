@@ -39,7 +39,7 @@
                             <th>Eligibility</th>
                             <th>Last Donation</th>
                             <th>Phone</th>
-                            @if(auth()->user()->canShowAnyAction('blood_bank.view', 'blood_bank.create', 'blood_bank.delete'))
+                            @if(auth()->user()->canShowAnyAction('blood_bank.view', 'blood_donors.edit', 'blood_donors.delete', 'blood_donations.create'))
                             <th class="text-end pe-4">Actions</th>
                             @endif
                         </tr>
@@ -58,7 +58,7 @@
                             <td>{!! $donor->eligibility_badge !!}</td>
                             <td>{{ $donor->last_donation_date ? $donor->last_donation_date->format('M d, Y') : 'Never' }}</td>
                             <td>{{ $donor->phone }}</td>
-                            @if(auth()->user()->canShowAnyAction('blood_bank.view', 'blood_bank.create', 'blood_bank.delete'))
+                            @if(auth()->user()->canShowAnyAction('blood_bank.view', 'blood_donors.edit', 'blood_donors.delete', 'blood_donations.create'))
                             <td class="text-end pe-4">
                                 <div class="btn-group">
                                     @if(auth()->user()->canShowAction('blood_bank.view'))
@@ -66,12 +66,12 @@
                                         <i class="fa-solid fa-eye text-primary"></i>
                                     </a>
                                     @endif
-                                    @if(auth()->user()->canShowAction('blood_bank.create'))
+                                    @if(auth()->user()->canShowAction('blood_donors.edit'))
                                     <a href="{{ route('blood_donors.edit', $donor) }}" class="btn btn-sm btn-light border" title="Edit Profile">
                                         <i class="fa-solid fa-pen text-warning"></i>
                                     </a>
                                     @endif
-                                    @if(auth()->user()->canShowAction('blood_bank.delete'))
+                                    @if(auth()->user()->canShowAction('blood_donors.delete'))
                                     <form action="{{ route('blood_donors.destroy', $donor) }}" method="POST" class="d-inline" onsubmit="return confirm('Are you sure you want to delete this donor record? This will also remove donation history.');">
                                         @csrf @method('DELETE')
                                         <button type="submit" class="btn btn-sm btn-light border" title="Delete">
@@ -79,7 +79,7 @@
                                         </button>
                                     </form>
                                     @endif
-                                    @if(auth()->user()->canShowAction('blood_bank.create'))
+                                    @if(auth()->user()->canShowAction('blood_donations.create'))
                                     <a href="{{ route('blood_donations.create', ['donor_id' => $donor->id]) }}" class="btn btn-sm btn-light border text-danger" title="New Donation" {{ $donor->eligibility_status !== 'eligible' ? 'disabled style=pointer-events:none;opacity:0.5;' : '' }}>
                                         <i class="fa-solid fa-plus-circle"></i> Donate
                                     </a>

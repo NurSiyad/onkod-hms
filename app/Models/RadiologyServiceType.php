@@ -11,10 +11,12 @@ class RadiologyServiceType extends Model
     protected $fillable = [
         'name',
         'code',
+        'price',
         'status',
     ];
 
     protected $casts = [
+        'price'  => 'decimal:2',
         'status' => 'boolean',
     ];
 }

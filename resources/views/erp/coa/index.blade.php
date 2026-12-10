@@ -8,11 +8,21 @@
             <h2 class="fw-bold mb-0"><i class="fa-solid fa-sitemap text-primary me-2"></i>Chart of Accounts</h2>
             <p class="text-muted small mb-0">Manage your full accounting structure</p>
         </div>
-        @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('accounts.create'))
-        <a href="{{ route('erp.coa.create') }}" class="btn btn-primary shadow-sm">
-            <i class="fa-solid fa-plus me-1"></i> Add Account
-        </a>
-        @endif
+        <div class="d-flex gap-2 flex-wrap">
+            @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('erp_coa.view_inactive'))
+            <a href="{{ route('erp.coa.inactive') }}" class="btn btn-outline-secondary shadow-sm">
+                <i class="fa-solid fa-box-archive me-1"></i> View Inactive Accounts
+                @if(($inactiveCount ?? 0) > 0)
+                    <span class="badge bg-secondary ms-1">{{ $inactiveCount }}</span>
+                @endif
+            </a>
+            @endif
+            @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('erp_coa.create'))
+            <a href="{{ route('erp.coa.create') }}" class="btn btn-primary shadow-sm">
+                <i class="fa-solid fa-plus me-1"></i> Add Account
+            </a>
+            @endif
+        </div>
     </div>
 
     @if(session('success'))
@@ -79,13 +89,17 @@
                             <th class="text-end">Current Balance</th>
                             <th>Status</th>
                             <th>COA Only</th>
-                            @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAnyAction('accounts.view', 'accounts.edit', 'accounts.delete'))
+                            @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAnyAction('erp_coa.view', 'erp_coa.edit', 'erp_coa.delete'))
                             <th class="text-center">Actions</th>
                             @endif
                         </tr>
                     </thead>
                     <tbody>
                         @forelse($accounts as $account)
+                        @php
+                            $isSystem = $account->isSystemProtected();
+                            $blockReason = $deletionBlocks[$account->id] ?? $account->deletionBlockReason();
+                        @endphp
                         <tr>
                             <td><code class="text-primary fw-semibold">{{ $account->code }}</code></td>
                             <td>
@@ -93,6 +107,11 @@
                                     <span class="ms-3 text-muted"><i class="fa-solid fa-turn-up fa-rotate-90 me-1 small"></i></span>
                                 @endif
                                 <span class="fw-medium">{{ $account->name }}</span>
+                                @if($isSystem)
+                                    <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 ms-1" title="Core system-created account required by HMS accounting modules">
+                                        <i class="fa-solid fa-shield-halved me-1"></i>System Account
+                                    </span>
+                                @endif
                             </td>
                             <td>{{ $account->group->name ?? '—' }}</td>
                             <td>
@@ -120,25 +139,31 @@
                                     <i class="fa-solid fa-minus text-muted"></i>
                                 @endif
                             </td>
-                            @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAnyAction('accounts.view', 'accounts.edit', 'accounts.delete'))
+                            @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAnyAction('erp_coa.view', 'erp_coa.edit', 'erp_coa.delete'))
                             <td class="text-center">
-                                @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('accounts.view'))
+                                @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('erp_coa.view'))
                                 <a href="{{ route('erp.coa.show', $account->id) }}" class="btn btn-sm btn-outline-info me-1" title="View Details">
                                     <i class="fa-solid fa-eye"></i>
                                 </a>
                                 @endif
-                                @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('accounts.edit'))
+                                @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('erp_coa.edit'))
                                 <a href="{{ route('erp.coa.edit', $account->id) }}" class="btn btn-sm btn-outline-primary me-1" title="Edit">
                                     <i class="fa-solid fa-pen-to-square"></i>
                                 </a>
                                 @endif
-                                @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('accounts.delete'))
-                                <form action="{{ route('erp.coa.destroy', $account->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Delete this account?')">
-                                    @csrf @method('DELETE')
-                                    <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete">
-                                        <i class="fa-solid fa-trash"></i>
+                                @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('erp_coa.delete'))
+                                    @if($blockReason)
+                                    <button type="button" class="btn btn-sm btn-outline-secondary opacity-50" disabled title="{{ $blockReason }}" style="cursor: not-allowed;">
+                                        <i class="fa-solid {{ $isSystem ? 'fa-lock' : 'fa-trash' }}"></i>
                                     </button>
-                                </form>
+                                    @else
+                                    <form action="{{ route('erp.coa.destroy', $account->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Delete this account?')">
+                                        @csrf @method('DELETE')
+                                        <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete">
+                                            <i class="fa-solid fa-trash"></i>
+                                        </button>
+                                    </form>
+                                    @endif
                                 @endif
                             </td>
                             @endif

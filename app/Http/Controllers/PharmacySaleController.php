@@ -13,6 +13,7 @@ use App\Models\ErpJournalEntry;
 use App\Models\TransactionLog;
 use App\Services\FinancialBalanceService;
 use App\Services\FinancialPostingEngine;
+use App\Services\DiscountControlService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -21,7 +22,7 @@ class PharmacySaleController extends Controller
     public function index()
     {
         $sales    = PharmacySale::with(['patient', 'account'])->latest()->get();
-        $accounts = Account::orderBy('name')->get();
+        $accounts = Account::selectableActive()->orderBy('name')->get();
         return view('pharmacy_sales.index', compact('sales', 'accounts'));
     }
 
@@ -29,17 +30,22 @@ class PharmacySaleController extends Controller
     {
         $patients   = Patient::get();
         $medicines  = Medicine::with('invItem')->where('status', 1)->where('stock', '>', 0)->get();
-        $accounts   = Account::orderBy('name')->get();
+        $accounts   = Account::selectableActive()->orderBy('name')->get();
         $discountAccounts = Account::withoutGlobalScope('payment_methods_only')
             ->where('is_coa_only', true)
-            ->where(function ($q) {
-                $q->where('is_active', true)->orWhereNull('is_active');
-            })
+            ->selectableActive()
             ->whereIn('type', ['expense', 'revenue'])
             ->orderBy('code')
             ->get();
         $nextSerial = PharmacySale::nextSerialNumber();
-        return view('pharmacy_sales.create', compact('patients', 'medicines', 'accounts', 'discountAccounts', 'nextSerial'));
+
+        // Pass user's discount limit percent for client-side interception.
+        $discountService = app(\App\Services\DiscountControlService::class);
+        $userLimit = $discountService->getUserLimit(auth()->user());
+        $isAdmin = auth()->user()->isRootAdmin() || in_array(auth()->user()->role, ['super_admin', 'system_admin']);
+        $userDiscountLimitPercent = $userLimit ? (float)$userLimit->max_discount_percent : ($isAdmin ? null : 0.0);
+
+        return view('pharmacy_sales.create', compact('patients', 'medicines', 'accounts', 'discountAccounts', 'nextSerial', 'userDiscountLimitPercent'));
     }
 
     public function store(Request $request)
@@ -67,8 +73,8 @@ class PharmacySaleController extends Controller
                             $fail('The selected account cannot be a payment method account.');
                         } elseif (!in_array($account->type, ['expense', 'revenue'])) {
                             $fail('The discount account must be an expense or revenue account.');
-                        } elseif ($account->is_active !== null && !$account->is_active) {
-                            $fail('The selected discount account is inactive.');
+                        } elseif (!$account->isOperationalActive()) {
+                            $fail('The selected discount account is inactive or locked.');
                         }
                     }
                 },
@@ -76,7 +82,18 @@ class PharmacySaleController extends Controller
             'apply_tax'               => 'nullable|boolean',
             'tax_percent'             => 'nullable|numeric|min:0',
             'amount_paid'             => 'required|numeric|min:0',
-            'account_id'              => 'nullable|exists:accounts,id',
+            'account_id'              => [
+                'nullable',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    if (!empty($value)) {
+                        $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                        if ($acc && !$acc->isOperationalActive()) {
+                            $fail("The selected payment account is {$acc->status} and cannot accept payments.");
+                        }
+                    }
+                },
+            ],
             'prescription_id'         => 'nullable|exists:prescriptions,id',
             'prescription_status'     => 'nullable|string|in:active,dispensed,partially_dispensed,completed,cancelled',
         ], [
@@ -112,11 +129,40 @@ class PharmacySaleController extends Controller
         $tax           = $afterDiscount * ($taxPercent / 100);
         $total         = $afterDiscount + $tax;
 
-        $paidAmount = min($request->amount_paid, $total);
-        $status     = $paidAmount >= $total ? 'completed' : ($paidAmount > 0 ? 'partial' : 'pending');
+        $needsDiscountApproval = false;
+        // Discount authorization check (MD-03 / MD-04)
+        if ($discount > 0) {
+            $discountService = app(DiscountControlService::class);
+            if ($discountService->requiresApproval(auth()->user(), $discount, $subtotal)) {
+                $needsDiscountApproval = true;
+                // Server-side confirmation guard.
+                if (!request()->boolean('confirm_discount_approval')) {
+                    $discountPct = $subtotal > 0 ? round(($discount / $subtotal) * 100, 2) : 0;
+                    $msg = 'The entered discount exceeds your authorization limit and requires manager approval. Please confirm you wish to submit for approval.';
+
+                    if ($request->expectsJson() || $request->ajax()) {
+                        return response()->json([
+                            'requires_approval_confirmation' => true,
+                            'discount_amount'  => $discount,
+                            'discount_percent' => $discountPct,
+                            'message'          => $msg,
+                        ], 422);
+                    }
+
+                    return back()->withInput()->with('requires_approval_confirmation', [
+                        'discount_amount'  => $discount,
+                        'discount_percent' => $discountPct,
+                        'message'          => $msg,
+                    ]);
+                }
+            }
+        }
+
+        $paidAmount = $needsDiscountApproval ? 0.00 : min($request->amount_paid, $total);
+        $status     = $needsDiscountApproval ? 'pending_approval' : ($paidAmount >= $total ? 'completed' : ($paidAmount > 0 ? 'partial' : 'pending'));
 
         try {
-            DB::transaction(function () use ($request, $total, $tax, $discount, $taxPercent, $paidAmount, $status, $saleItems) {
+            $sale = DB::transaction(function () use ($request, $total, $tax, $discount, $taxPercent, $paidAmount, $status, $saleItems, $needsDiscountApproval, $subtotal) {
                 $sale = PharmacySale::create([
                     'serial_number'   => $request->serial_number ?: null,
                     'patient_id'      => $request->patient_id,
@@ -133,80 +179,108 @@ class PharmacySaleController extends Controller
                     'status'          => $status,
                 ]);
 
-                $inventoryService = app(\App\Services\InventoryService::class);
-                $pharmWare = \App\Models\Warehouse::where('warehouse_code', 'WH-PHRM')->first();
-                $warehouseId = $pharmWare ? $pharmWare->id : 1;
+                if ($needsDiscountApproval) {
+                    // Save items without deducting stock or posting GL
+                    foreach ($saleItems as $saleItem) {
+                        $saleItem['pharmacy_sale_id'] = $sale->id;
+                        PharmacySaleItem::create($saleItem);
+                    }
 
-                foreach ($saleItems as $saleItem) {
-                    $saleItem['pharmacy_sale_id'] = $sale->id;
-                    PharmacySaleItem::create($saleItem);
+                    // Submit discount request
+                    $discountPercent = ($subtotal > 0) ? round(($discount / $subtotal) * 100, 2) : 0;
+                    $discAccId = (int)($request->discount_account_id ?: (\App\Models\Account::where('account_code', '508000')->value('id') ?? \App\Models\Account::where('account_type', 'expense')->value('id') ?? 1));
+                    $discountService = app(DiscountControlService::class);
+                    $discountService->submitDiscountRequest(
+                        auth()->user(),
+                        null,
+                        $sale,
+                        $discount,
+                        $discountPercent,
+                        $discAccId,
+                        $request->notes ?: ('Discount authorization requested during pharmacy sale #' . $sale->invoice_number)
+                    );
+                } else {
+                    $inventoryService = app(\App\Services\InventoryService::class);
+                    $pharmWare = \App\Models\Warehouse::where('warehouse_code', 'WH-PHRM')->first();
+                    $warehouseId = $pharmWare ? $pharmWare->id : 1;
 
-                    $invItem = \App\Models\InvItem::where('medicine_id', $saleItem['medicine_id'])->first();
-                    if ($invItem) {
-                        // Check if warehouse stock is in sync with medicine master stock
-                        $currStock = \App\Models\InvWarehouseStock::where('warehouse_id', $warehouseId)
-                            ->where('item_id', $invItem->id)
-                            ->sum('quantity');
-                        
-                        $med = Medicine::find($saleItem['medicine_id']);
-                        if ($currStock < $saleItem['quantity'] && $med && $med->stock >= $saleItem['quantity']) {
-                            // Sync the difference into warehouse stock
-                            $diff = $med->stock - $currStock;
-                            if ($diff > 0) {
-                                $inventoryService->receiveStock(
-                                    $warehouseId,
-                                    $invItem->id,
-                                    $diff,
-                                    $med->batch_number ?: 'STOCK-SYNC',
-                                    $med->expiry_date ? $med->expiry_date->format('Y-m-d') : null,
-                                    $med->cost ?? 0,
-                                    get_class($med),
-                                    $med->id,
-                                    "Automatic stock sync before pharmacy sale"
-                                );
+                    foreach ($saleItems as $saleItem) {
+                        $saleItem['pharmacy_sale_id'] = $sale->id;
+                        PharmacySaleItem::create($saleItem);
+
+                        $invItem = \App\Models\InvItem::where('medicine_id', $saleItem['medicine_id'])->first();
+                        if ($invItem) {
+                            // Check if warehouse stock is in sync with medicine master stock
+                            $currStock = \App\Models\InvWarehouseStock::where('warehouse_id', $warehouseId)
+                                ->where('item_id', $invItem->id)
+                                ->sum('quantity');
+                            
+                            $med = Medicine::find($saleItem['medicine_id']);
+                            if ($currStock < $saleItem['quantity'] && $med && $med->stock >= $saleItem['quantity']) {
+                                // Sync the difference into warehouse stock
+                                $diff = $med->stock - $currStock;
+                                if ($diff > 0) {
+                                    $inventoryService->receiveStock(
+                                        $warehouseId,
+                                        $invItem->id,
+                                        $diff,
+                                        $med->batch_number ?: 'STOCK-SYNC',
+                                        $med->expiry_date ? $med->expiry_date->format('Y-m-d') : null,
+                                        $med->cost ?? 0,
+                                        get_class($med),
+                                        $med->id,
+                                        "Automatic stock sync before pharmacy sale"
+                                    );
+                                }
                             }
+
+                            $inventoryService->consumeStock(
+                                $warehouseId,
+                                $invItem->id,
+                                $saleItem['quantity'],
+                                null,
+                                PharmacySale::class,
+                                $sale->id,
+                                "Pharmacy Sale: " . $sale->invoice_number
+                            );
+                        } else {
+                            Medicine::find($saleItem['medicine_id'])->decrement('stock', $saleItem['quantity']);
                         }
-
-                        $inventoryService->consumeStock(
-                            $warehouseId,
-                            $invItem->id,
-                            $saleItem['quantity'],
-                            null,
-                            PharmacySale::class,
-                            $sale->id,
-                            "Pharmacy Sale: " . $sale->invoice_number
-                        );
-                    } else {
-                        Medicine::find($saleItem['medicine_id'])->decrement('stock', $saleItem['quantity']);
                     }
-                }
 
-                if ($paidAmount > 0 && $request->account_id) {
-                    $account = Account::findOrFail($request->account_id);
-                    $account->increment('balance', $paidAmount);
+                    if ($paidAmount > 0 && $request->account_id) {
+                        $account = Account::findOrFail($request->account_id);
+                        $account->increment('balance', $paidAmount);
 
-                    AccountTransaction::create([
-                        'account_id'     => $request->account_id,
-                        'type'           => 'income',
-                        'amount'         => $paidAmount,
-                        'reference_type' => PharmacySale::class,
-                        'reference_id'   => $sale->id,
-                        'description'    => 'Payment Received for Pharmacy Sale: ' . $sale->invoice_number,
-                        'created_by'     => auth()->id(),
-                    ]);
-                }
-
-                // Update linked prescription status if provided
-                if ($request->filled('prescription_id') && $request->filled('prescription_status')) {
-                    $prescription = \App\Models\Prescription::find($request->prescription_id);
-                    if ($prescription) {
-                        $prescription->update(['status' => $request->prescription_status]);
+                        AccountTransaction::create([
+                            'account_id'     => $request->account_id,
+                            'type'           => 'income',
+                            'amount'         => $paidAmount,
+                            'reference_type' => PharmacySale::class,
+                            'reference_id'   => $sale->id,
+                            'description'    => 'Payment Received for Pharmacy Sale: ' . $sale->invoice_number,
+                            'created_by'     => auth()->id(),
+                        ]);
                     }
+
+                    // Update linked prescription status if provided
+                    if ($request->filled('prescription_id') && $request->filled('prescription_status')) {
+                        $prescription = \App\Models\Prescription::find($request->prescription_id);
+                        if ($prescription) {
+                            $prescription->update(['status' => $request->prescription_status]);
+                        }
+                    }
+
+                    // Post Revenue + COGS journal entries to General Ledger
+                    $this->postSaleJournalEntries($sale, $saleItems);
                 }
 
-                // Post Revenue + COGS journal entries to General Ledger
-                $this->postSaleJournalEntries($sale, $saleItems);
+                return $sale;
             });
+
+            if ($needsDiscountApproval) {
+                return redirect()->route('pharmacy_sales.show', $sale)->with('warning', "Pharmacy Sale #{$sale->invoice_number} has been saved with status Pending Discount Approval. A discount authorization request for $" . number_format($discount, 2) . " has been submitted for manager approval. Stock will be consumed and GL entries posted upon approval.");
+            }
 
             return redirect()->route('pharmacy_sales.index')->with('success', 'Pharmacy sale recorded successfully.');
         } catch (\Exception $e) {
@@ -222,7 +296,7 @@ class PharmacySaleController extends Controller
             ->with('creator', 'account')
             ->latest()
             ->get();
-        $accounts = Account::orderBy('name')->get();
+        $accounts = Account::selectableActive()->orderBy('name')->get();
         return view('pharmacy_sales.show', compact('pharmacySale', 'payments', 'accounts'));
     }
 
@@ -231,12 +305,10 @@ class PharmacySaleController extends Controller
         $pharmacySale->load(['items.medicine']);
         $patients  = Patient::get();
         $medicines = Medicine::with('invItem')->where('status', 1)->get();
-        $accounts  = Account::orderBy('name')->get();
+        $accounts  = Account::selectableActive()->orderBy('name')->get();
         $discountAccounts = Account::withoutGlobalScope('payment_methods_only')
             ->where('is_coa_only', true)
-            ->where(function ($q) {
-                $q->where('is_active', true)->orWhereNull('is_active');
-            })
+            ->selectableActive()
             ->whereIn('type', ['expense', 'revenue'])
             ->orderBy('code')
             ->get();
@@ -245,6 +317,10 @@ class PharmacySaleController extends Controller
 
     public function update(Request $request, PharmacySale $pharmacySale)
     {
+        if (in_array($pharmacySale->status, ['pending_approval', 'cancelled'])) {
+            return back()->withInput()->with('error', "This pharmacy sale is {$pharmacySale->status} and cannot be modified.");
+        }
+
         $discountVal = (float)($request->discount ?? 0);
         $request->validate([
             'patient_id'              => 'required|exists:patients,id',
@@ -266,8 +342,8 @@ class PharmacySaleController extends Controller
                             $fail('The selected account cannot be a payment method account.');
                         } elseif (!in_array($account->type, ['expense', 'revenue'])) {
                             $fail('The discount account must be an expense or revenue account.');
-                        } elseif ($account->is_active !== null && !$account->is_active) {
-                            $fail('The selected discount account is inactive.');
+                        } elseif (!$account->isOperationalActive()) {
+                            $fail('The selected discount account is inactive or locked.');
                         }
                     }
                 },
@@ -275,7 +351,18 @@ class PharmacySaleController extends Controller
             'apply_tax'               => 'nullable|boolean',
             'tax_percent'             => 'nullable|numeric|min:0',
             'amount_paid'             => 'required|numeric|min:0',
-            'account_id'              => 'nullable|exists:accounts,id',
+            'account_id'              => [
+                'nullable',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) use ($pharmacySale) {
+                    if (!empty($value) && (int)$value !== (int)$pharmacySale->account_id) {
+                        $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                        if ($acc && !$acc->isOperationalActive()) {
+                            $fail("The selected payment account is {$acc->status} and cannot accept payments.");
+                        }
+                    }
+                },
+            ],
         ], [
             'discount_account_id.required' => 'A valid discount account is required when a discount is applied.',
         ]);
@@ -305,6 +392,16 @@ class PharmacySaleController extends Controller
         $taxPercent    = ($request->apply_tax && $request->tax_percent) ? $request->tax_percent : 0;
         $tax           = $afterDiscount * ($taxPercent / 100);
         $total         = $afterDiscount + $tax;
+
+        // Discount authorization check (MD-03 / MD-04)
+        if ($discount > 0 && $discount != $pharmacySale->discount_amount) {
+            $discountService = app(DiscountControlService::class);
+            if ($discountService->requiresApproval(auth()->user(), $discount, $subtotal)) {
+                return back()->withInput()->withErrors([
+                    'discount' => 'This discount amount exceeds your authorized limit and requires manager approval. Please submit a discount request.',
+                ]);
+            }
+        }
 
         $paidAmount = min($request->amount_paid, $total);
         $status     = $paidAmount >= $total ? 'completed' : ($paidAmount > 0 ? 'partial' : 'pending');
@@ -515,6 +612,10 @@ class PharmacySaleController extends Controller
         // Additionally check the granular permission so admins can restrict it.
         if (!auth()->user()->isRootAdmin() && !auth()->user()->hasPermission('pharmacy_sales.collect_payment')) {
             abort(403, 'Unauthorized: you do not have permission to collect payments for pharmacy sales.');
+        }
+
+        if (in_array($pharmacySale->status, ['pending_approval', 'cancelled'])) {
+            return back()->with('error', "This pharmacy sale is {$pharmacySale->status} and cannot receive payments.");
         }
 
         // ── 2. Input Validation ───────────────────────────────────────

@@ -30,9 +30,10 @@ class ExpenseController extends Controller
 
     public function create()
     {
-        $accounts = Account::orderBy('name')->get();
+        $accounts = Account::selectableActive()->orderBy('name')->get();
         $coaAccounts = Account::withoutGlobalScope('payment_methods_only')
             ->where('is_coa_only', true)
+            ->selectableActive()
             ->orderBy('code')
             ->get();
         return view('expenses.create', compact('accounts', 'coaAccounts'));
@@ -44,8 +45,26 @@ class ExpenseController extends Controller
             'title'              => 'required|string|max:255',
             'amount'             => 'required|numeric|min:0',
             'expense_date'       => 'required|date',
-            'account_id'         => 'required|exists:accounts,id',
-            'expense_account_id' => 'required|exists:accounts,id',
+            'account_id'         => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected payment account is {$acc->status} and cannot be used.");
+                    }
+                },
+            ],
+            'expense_account_id' => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected expense account is {$acc->status} and cannot be used.");
+                    }
+                },
+            ],
             'description'        => 'nullable|string',
         ]);
 
@@ -89,9 +108,10 @@ class ExpenseController extends Controller
 
     public function edit(Expense $expense)
     {
-        $accounts = Account::orderBy('name')->get();
+        $accounts = Account::selectableActive()->orderBy('name')->get();
         $coaAccounts = Account::withoutGlobalScope('payment_methods_only')
             ->where('is_coa_only', true)
+            ->selectableActive()
             ->orderBy('code')
             ->get();
         return view('expenses.edit', compact('expense', 'accounts', 'coaAccounts'));
@@ -103,8 +123,26 @@ class ExpenseController extends Controller
             'title'              => 'required|string|max:255',
             'amount'             => 'required|numeric|min:0',
             'expense_date'       => 'required|date',
-            'account_id'         => 'required|exists:accounts,id',
-            'expense_account_id' => 'required|exists:accounts,id',
+            'account_id'         => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected payment account is {$acc->status} and cannot be used.");
+                    }
+                },
+            ],
+            'expense_account_id' => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected expense account is {$acc->status} and cannot be used.");
+                    }
+                },
+            ],
             'description'        => 'nullable|string',
         ]);
 

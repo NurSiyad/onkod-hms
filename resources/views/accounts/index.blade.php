@@ -26,6 +26,10 @@
 
     <div class="row g-3 mb-4" id="accountsGrid">
         @forelse($accounts as $account)
+        @php
+            $isSystem = $account->isSystemProtected();
+            $blockReason = $deletionBlocks[$account->id] ?? $account->deletionBlockReason();
+        @endphp
         <div class="col-md-4 account-card-col" data-name="{{ strtolower($account->name) }}" data-type="{{ strtolower($account->type) }}">
             <div class="card border-0 shadow-sm rounded-3 h-100">
                 <div class="card-body">
@@ -35,6 +39,11 @@
                             <span class="badge bg-{{ $account->type == 'asset' ? 'success' : ($account->type == 'income' ? 'primary' : 'warning text-dark') }}">
                                 {{ ucfirst($account->type) }}
                             </span>
+                            @if($isSystem)
+                                <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 ms-1" title="Core system-created account required by HMS">
+                                    <i class="fa-solid fa-shield-halved me-1"></i>System Account
+                                </span>
+                            @endif
                         </div>
                         <div class="text-end">
                             <div class="fs-4 fw-bold text-{{ $account->balance >= 0 ? 'success' : 'danger' }}">
@@ -51,12 +60,18 @@
                         <a href="{{ route('accounts.edit', $account) }}" class="btn btn-sm btn-outline-secondary flex-fill">
                             <i class="fa-solid fa-pen me-1"></i> Edit
                         </a>
+                        @if($blockReason)
+                        <button type="button" class="btn btn-sm btn-outline-secondary flex-fill opacity-50" disabled title="{{ $blockReason }}" style="cursor: not-allowed;">
+                            <i class="fa-solid {{ $isSystem ? 'fa-lock' : 'fa-trash' }} me-1"></i> {{ $isSystem ? 'Protected' : 'In Use' }}
+                        </button>
+                        @else
                         <form action="{{ route('accounts.destroy', $account) }}" method="POST" class="flex-fill delete-form">
                             @csrf @method('DELETE')
                             <button type="submit" class="btn btn-sm btn-outline-danger w-100">
                                 <i class="fa-solid fa-trash me-1"></i> Delete
                             </button>
                         </form>
+                        @endif
                     </div>
                 </div>
             </div>

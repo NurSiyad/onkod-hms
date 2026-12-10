@@ -45,10 +45,20 @@ class SidebarService
             ],
 
             'Finance' => [
-                'billing'    => 'Billing',
-                'audit_logs' => 'Finance Audit Logs',
-                'accounts'   => 'Financial Accounts',
-                'expenses'   => 'Expense',
+                'billing'           => 'Billing',
+                'discount_requests' => 'Discount Approvals',
+                'discount_limits'   => 'Discount Limits',
+                'audit_logs'        => 'Finance Audit Logs',
+                'accounts'          => 'Financial Accounts',
+                'expenses'          => 'Expense',
+            ],
+
+            'Insurance Management' => [
+                'insurance_dashboard'     => 'Insurance Dashboard',
+                'insurance_cards'         => 'Patient Insurance Cards',
+                'insurance_plans'         => 'Insurance Plans',
+                'insurance_providers'     => 'Providers',
+                'insurance_organizations' => 'Organizations',
             ],
 
             'Pharmacy' => [
@@ -239,9 +249,18 @@ class SidebarService
 
             // Finance
             'billing'                    => 'billing.view',
+            'discount_requests'          => 'discounts.view_requests',
+            'discount_limits'            => 'discount.manage_limits',
             'expenses'                   => 'expenses.view',
             'accounts'                   => 'accounts.view',
             'audit_logs'                 => 'audit_logs.view',
+
+            // Insurance Management
+            'insurance_dashboard'        => 'insurance.view',
+            'insurance_cards'            => 'insurance.cards.view',
+            'insurance_plans'            => 'insurance.plans.view',
+            'insurance_providers'        => 'insurance.providers.view',
+            'insurance_organizations'    => 'insurance.organizations.view',
 
             // Pharmacy
             'medicines'                  => 'medicines.view',
@@ -308,8 +327,8 @@ class SidebarService
             'procurement_purchases'      => 'procurement.view',
 
             // Doctor Analytics
-            'doctor_analytics'           => null,
-            'doctor_my_report'           => null,
+            'doctor_analytics'           => 'doctor_analytics.view',
+            'doctor_my_report'           => 'doctor_my_report.view',
 
             // Finance Reports
             'finance_dashboard'          => 'finance_reports.view',
@@ -424,9 +443,18 @@ class SidebarService
 
             // Finance & Pharmacy
             'billing'                    => 'bills.index',
+            'discount_requests'          => 'discounts.requests.index',
+            'discount_limits'            => 'discounts.limits.index',
             'expenses'                   => 'expenses.index',
             'accounts'                   => 'accounts.index',
             'audit_logs'                 => 'accounts.logs',
+
+            // Insurance Management
+            'insurance_dashboard'        => 'insurance.index',
+            'insurance_cards'            => 'insurance.cards.index',
+            'insurance_plans'            => 'insurance.plans.index',
+            'insurance_providers'        => 'insurance.providers.index',
+            'insurance_organizations'    => 'insurance.organizations.index',
             'medicines'                  => 'medicines.index',
             'units'                      => 'units.index',
             'pharmacy_sales'             => 'pharmacy_sales.index',

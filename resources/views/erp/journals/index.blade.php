@@ -84,6 +84,10 @@
                         <option value="">All Sources</option>
                         <option value="manual" {{ request('source_module')==='manual'?'selected':'' }}>Manual</option>
                         <option value="billing" {{ request('source_module')==='billing'?'selected':'' }}>Billing</option>
+                        <option value="billing_payment" {{ request('source_module')==='billing_payment'?'selected':'' }}>Billing Payment</option>
+                        <option value="discount_adjustment" {{ request('source_module')==='discount_adjustment'?'selected':'' }}>Discount Adjustment</option>
+                        <option value="discount_adjustment_reversal" {{ request('source_module')==='discount_adjustment_reversal'?'selected':'' }}>Discount Adjustment Reversal</option>
+                        <option value="insurance_bad_debt_writeoff" {{ request('source_module')==='insurance_bad_debt_writeoff'?'selected':'' }}>Insurance Bad-Debt Write-Off</option>
                         <option value="pharmacy" {{ request('source_module')==='pharmacy'?'selected':'' }}>Pharmacy</option>
                         <option value="procurement" {{ request('source_module')==='procurement'?'selected':'' }}>Procurement (Invoices / OPB)</option>
                         <option value="vendor_payment" {{ request('source_module')==='vendor_payment'?'selected':'' }}>Vendor Payments</option>
@@ -161,7 +165,7 @@
                                 @if($entry->is_manual)
                                     <span class="badge bg-primary bg-opacity-10 text-primary">Manual</span>
                                 @else
-                                    <span class="badge bg-success bg-opacity-10 text-success text-capitalize">{{ $entry->source_module }}</span>
+                                    <span class="badge bg-success bg-opacity-10 text-success text-capitalize">{{ str_replace('_', ' ', $entry->source_module) }}</span>
                                 @endif
                             </td>
                             <td class="text-end fw-medium">{{ number_format($entry->lines->sum('debit'), 2) }}</td>

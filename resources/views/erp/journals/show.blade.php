@@ -116,7 +116,7 @@
                                     @if($entry->is_manual)
                                         <span class="badge bg-primary bg-opacity-10 text-primary">Manual Entry</span>
                                     @else
-                                        <span class="badge bg-success bg-opacity-10 text-success text-capitalize">{{ $entry->source_module }}</span>
+                                        <span class="badge bg-success bg-opacity-10 text-success text-capitalize">{{ str_replace('_', ' ', $entry->source_module) }}</span>
                                     @endif
                                 </td>
                             </tr>

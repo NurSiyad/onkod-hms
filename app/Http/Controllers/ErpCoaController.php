@@ -6,8 +6,10 @@ use App\Models\Account;
 use App\Models\AccountTransaction;
 use App\Models\ErpAccountGroup;
 use App\Models\ErpJournalEntry;
+use App\Models\TransactionLog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class ErpCoaController extends Controller
 {
@@ -22,13 +24,80 @@ class ErpCoaController extends Controller
             abort(403, 'Unauthorized action.');
         }
 
-        // Fetch accounts bypassing the global scope to retrieve the full Chart of Accounts
+        // Fetch Active and Locked accounts for normal Chart of Accounts view (hide inactive)
         $accounts = Account::withoutGlobalScope('payment_methods_only')
+            ->where(function ($q) {
+                $q->where('status', '!=', 'inactive')
+                  ->orWhereNull('status');
+            })
             ->with(['parent', 'group'])
             ->orderBy('code')
             ->get();
 
-        return view('erp.coa.index', compact('accounts'));
+        $inactiveCount = Account::withoutGlobalScope('payment_methods_only')
+            ->where('status', 'inactive')
+            ->count();
+
+        $deletionBlocks = Account::deletionBlockReasonsForCollection($accounts);
+
+        return view('erp.coa.index', compact('accounts', 'inactiveCount', 'deletionBlocks'));
+    }
+
+    public function inactive(Request $request)
+    {
+        $user = auth()->user();
+        if (!$user->hasPermission('erp.view') || (!$user->isRootAdmin() && !$user->canShowAction('erp_coa.view_inactive'))) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $accounts = Account::withoutGlobalScope('payment_methods_only')
+            ->where('status', 'inactive')
+            ->with(['parent', 'group'])
+            ->orderBy('code')
+            ->get();
+
+        $deletionBlocks = Account::deletionBlockReasonsForCollection($accounts);
+
+        return view('erp.coa.inactive', compact('accounts', 'deletionBlocks'));
+    }
+
+    public function reactivate(Request $request, $id)
+    {
+        $user = auth()->user();
+        if (!$user->hasPermission('erp.edit') || (!$user->isRootAdmin() && !$user->canShowAction('erp_coa.reactivate'))) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $reactivatedName = '';
+        DB::transaction(function () use ($id, &$reactivatedName) {
+            $account = Account::withoutGlobalScope('payment_methods_only')
+                ->where('id', $id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($account->status !== 'inactive') {
+                throw ValidationException::withMessages([
+                    'account' => "Only inactive accounts can be reactivated here. Account {$account->code} ({$account->name}) is currently {$account->status}.",
+                ]);
+            }
+
+            $oldValue = $account->toArray();
+            $account->status = 'active';
+            $account->is_active = true;
+            $account->save();
+
+            TransactionLog::create([
+                'model_type' => Account::class,
+                'model_id'   => $account->id,
+                'old_value'  => $oldValue,
+                'new_value'  => $account->fresh()->toArray(),
+                'edited_by'  => auth()->id(),
+            ]);
+
+            $reactivatedName = "{$account->code} — {$account->name}";
+        });
+
+        return redirect()->route('erp.coa.inactive')->with('success', "Account {$reactivatedName} has been reactivated.");
     }
 
     public function create()
@@ -67,9 +136,12 @@ class ErpCoaController extends Controller
         $openingVal = (float) $request->opening_balance;
         $isCOAOnly  = (bool) $request->is_coa_only;
 
-        $account          = new Account($request->all());
-        $account->type    = $group->type;
-        $account->balance = $openingVal;
+        $account            = new Account($request->only([
+            'code', 'name', 'parent_id', 'group_id', 'opening_balance', 'status', 'is_coa_only', 'description'
+        ]));
+        $account->type      = $group->type;
+        $account->balance   = $openingVal;
+        $account->is_active = ($request->status === 'active');
 
         // Resolve account_type ensuring a valid non-null DB enum value
         $account->account_type = $this->resolveAccountType($group, null, $request->input('account_type'));
@@ -139,16 +211,41 @@ class ErpCoaController extends Controller
             'description'     => 'nullable|string'
         ]);
 
+        if ($account->isSystemProtected()) {
+            $identityErrors = [];
+            if ((string)$request->code !== (string)$account->code) {
+                $identityErrors['code'] = 'System-protected account codes cannot be changed.';
+            }
+            if (trim((string)$request->name) !== trim((string)$account->name)) {
+                $identityErrors['name'] = 'System-protected accounts cannot be renamed.';
+            }
+            if ((int)$request->group_id !== (int)$account->group_id) {
+                $identityErrors['group_id'] = 'Account group cannot be changed for a system-protected account.';
+            }
+            if ((bool)$request->is_coa_only !== (bool)$account->is_coa_only) {
+                $identityErrors['is_coa_only'] = 'COA-only classification cannot be changed for a system-protected account.';
+            }
+            if ($request->filled('account_type') && (string)$request->input('account_type') !== (string)$account->account_type) {
+                $identityErrors['account_type'] = 'Account type cannot be changed for a system-protected account.';
+            }
+            if (!empty($identityErrors)) {
+                throw ValidationException::withMessages($identityErrors);
+            }
+        }
+
         $group      = ErpAccountGroup::findOrFail($request->group_id);
         $oldOpening = (float) $account->opening_balance;
         $newOpening = (float) $request->opening_balance;
         $isCOAOnly  = (bool) $request->is_coa_only;
 
-        // Capture existing account_type BEFORE fill() which may overwrite it with null
+        // Capture existing account_type BEFORE fill()
         $existingAccountType = $account->account_type;
 
-        $account->fill($request->all());
-        $account->type = $group->type;
+        $account->fill($request->only([
+            'code', 'name', 'parent_id', 'group_id', 'opening_balance', 'status', 'is_coa_only', 'description'
+        ]));
+        $account->type      = $group->type;
+        $account->is_active = ($request->status === 'active');
 
         // Resolve account_type ensuring it is never null (DB enum is NOT NULL):
         // Priority: 1) explicit form submission, 2) existing DB value, 3) group-inferred default
@@ -162,6 +259,8 @@ class ErpCoaController extends Controller
         }
 
         DB::transaction(function () use ($account, $oldOpening, $newOpening, $isCOAOnly) {
+            $account->save();
+
             // Sync double-entry journal entry when opening balance changes
             if ($oldOpening !== $newOpening) {
                 $this->syncOpeningBalanceJournal($account, $newOpening);
@@ -241,66 +340,11 @@ class ErpCoaController extends Controller
 
         $account = Account::withoutGlobalScope('payment_methods_only')->findOrFail($id);
 
-        // Check if has children (sub-accounts)
-        $hasChildren = Account::withoutGlobalScope('payment_methods_only')
-            ->where('parent_id', $account->id)
-            ->exists();
-
-        if ($hasChildren) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account with sub-accounts.');
+        if ($reason = $account->deletionBlockReason()) {
+            return redirect()->route('erp.coa.index')->with('error', $reason);
         }
 
-        // Comprehensive financial dependency checks — transactions must NEVER be deleted to permit deletion
-        if ($account->transactions()->exists() || \Illuminate\Support\Facades\DB::table('account_transactions')->where('account_id', $account->id)->orWhere('transfer_to_account_id', $account->id)->exists()) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account because related transactions exist.');
-        }
-
-        if (\App\Models\ErpJournalLine::where('account_id', $account->id)->exists()) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account because it is referenced in ERP journal entries.');
-        }
-
-        if (\Illuminate\Support\Facades\DB::table('bills')->where('account_id', $account->id)->exists()) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account because patient billing records reference it.');
-        }
-
-        if (\Illuminate\Support\Facades\DB::table('expenses')->where('account_id', $account->id)->orWhere('expense_account_id', $account->id)->exists()) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account because expense records reference it.');
-        }
-
-        if (\Illuminate\Support\Facades\DB::table('pharmacy_sales')->where('account_id', $account->id)->orWhere('discount_account_id', $account->id)->exists()) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account because pharmacy sales reference it.');
-        }
-
-        if (\Illuminate\Support\Facades\Schema::hasTable('pharmacy_returns') && \Illuminate\Support\Facades\DB::table('pharmacy_returns')->where('refund_account_id', $account->id)->exists()) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account because pharmacy returns reference it.');
-        }
-
-        if (\Illuminate\Support\Facades\Schema::hasTable('purchase_invoices') && \Illuminate\Support\Facades\DB::table('purchase_invoices')->where('account_id', $account->id)->orWhere('discount_account_id', $account->id)->exists()) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account because purchase invoices reference it.');
-        }
-
-        if (\Illuminate\Support\Facades\Schema::hasTable('vendor_payments') && \Illuminate\Support\Facades\DB::table('vendor_payments')->where('account_id', $account->id)->exists()) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account because vendor payments reference it.');
-        }
-
-        if (\Illuminate\Support\Facades\DB::table('payrolls')->where('account_id', $account->id)->orWhere('expense_account_id', $account->id)->exists()
-            || (\Illuminate\Support\Facades\Schema::hasTable('payroll_payments') && \Illuminate\Support\Facades\DB::table('payroll_payments')->where('account_id', $account->id)->orWhere('expense_account_id', $account->id)->exists())) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account because payroll payment records reference it.');
-        }
-
-        if (\Illuminate\Support\Facades\Schema::hasTable('salary_advances') && \Illuminate\Support\Facades\DB::table('salary_advances')->where('account_id', $account->id)->orWhere('advance_account_id', $account->id)->exists()) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account because salary advance records reference it.');
-        }
-
-        if ((\Illuminate\Support\Facades\Schema::hasTable('fixed_assets') && \Illuminate\Support\Facades\DB::table('fixed_assets')->where('payment_account_id', $account->id)->exists())
-            || (\Illuminate\Support\Facades\Schema::hasTable('fixed_asset_categories') && \Illuminate\Support\Facades\DB::table('fixed_asset_categories')->where('asset_account_id', $account->id)
-                ->orWhere('accum_depreciation_account_id', $account->id)
-                ->orWhere('depreciation_expense_account_id', $account->id)
-                ->orWhere('payment_account_id', $account->id)->exists())) {
-            return redirect()->route('erp.coa.index')->with('error', 'Cannot delete account because it is configured as a control account in asset categories or fixed assets.');
-        }
-
-        \Illuminate\Support\Facades\DB::transaction(function () use ($account) {
+        DB::transaction(function () use ($account) {
             $account->delete();
         });
 

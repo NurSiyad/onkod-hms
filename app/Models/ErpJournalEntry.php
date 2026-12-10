@@ -114,6 +114,33 @@ class ErpJournalEntry extends Model
     }
 
     /**
+     * Exclude legacy 'billing'-tagged insurance bad-debt write-off entries so invoice checks
+     * and deletions never misclassify or delete write-offs.
+     */
+    public function scopeExcludingLegacyWriteOffs($query)
+    {
+        return $query->where(function ($q) {
+            $q->whereNull('reference_number')
+              ->orWhere('reference_number', 'NOT LIKE', 'WRITEOFF-%');
+        })->where(function ($q) {
+            $q->whereNull('description')
+              ->orWhere('description', 'NOT LIKE', 'Insurance Claim Bad Debt Write-Off%');
+        });
+    }
+
+    /**
+     * Match legacy 'billing'-tagged insurance bad-debt write-off entries.
+     */
+    public function scopeLegacyWriteOffs($query)
+    {
+        return $query->where('source_module', 'billing')
+            ->where(function ($q) {
+                $q->where('reference_number', 'LIKE', 'WRITEOFF-%')
+                  ->orWhere('description', 'LIKE', 'Insurance Claim Bad Debt Write-Off%');
+            });
+    }
+
+    /**
      * Checks if the journal entry debits equal credits.
      */
     public function isBalanced(): bool

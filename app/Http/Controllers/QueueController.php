@@ -15,8 +15,16 @@ class QueueController extends Controller
     {
         $user = auth()->user();
         
-        $query = Appointment::with(['patient', 'staff.user', 'department', 'labReports', 'prescriptions', 'bills', 'radiologyRequests'])
-                            ->whereDate('appointment_date', Carbon::today());
+        // Lab technicians may only see released lab reports; use a constrained eager load
+        $labReportsEager = $user->isLabTechnician()
+            ? ['labReports' => fn($q) => $q->where('is_released', true)]
+            : ['labReports'];
+
+        $query = Appointment::with(array_merge(
+                    $labReportsEager,
+                    ['patient', 'staff.user', 'department', 'prescriptions', 'bills', 'radiologyRequests']
+                ))
+                ->whereDate('appointment_date', Carbon::today());
 
         // If doctor, only show their own queue
         if ($user->isDoctor()) {
@@ -39,40 +47,56 @@ class QueueController extends Controller
 
         $medicines = Medicine::where('status', 1)->orderBy('name')->get();
         $labTests = LabTest::where('status', true)->orderBy('name')->get();
-        $accounts = Account::orderBy('name')->get();
+        $accounts = Account::selectableActive()->orderBy('name')->get();
         $discountAccounts = Account::withoutGlobalScope('payment_methods_only')
             ->where('is_coa_only', true)
-            ->where(function ($q) {
-                $q->where('is_active', true)->orWhereNull('is_active');
-            })
+            ->selectableActive()
             ->whereIn('type', ['expense', 'revenue'])
             ->orderBy('code')
             ->get();
         $radiologyServiceTypes = \App\Models\RadiologyServiceType::where('status', true)->orderBy('name')->get();
         $technicians = \App\Models\User::with('staff')->where('status', 1)->get()->filter(function($u) {
-            return !$u->isRootAdmin() && $u->hasPermission('radiology.assignable');
+            return !$u->isRootAdmin() && $u->isRadiologyTechnician() && $u->hasPermission('radiology.assignable');
         })->sortBy('name')->values();
 
         // Emergency Cases for Today's Queue (#35)
-        $emgQuery = \App\Models\EmergencyCase::with(['patient', 'staff.user', 'department'])
-            ->whereDate('arrival_at', Carbon::today());
+        $canViewEmergency = $user->isRootAdmin() || ($user->hasPermission('emergency.view') && $user->canShowAction('queue.emergency_cases'));
+        if ($canViewEmergency) {
+            $emgQuery = \App\Models\EmergencyCase::with(['patient', 'staff.user', 'department'])
+                ->whereDate('arrival_at', Carbon::today());
 
-        if ($user->isDoctor()) {
-            $staffId = $user->staff?->id;
-            $emgQuery->where('staff_id', $staffId ?? -1);
+            if ($user->isDoctor()) {
+                $staffId = $user->staff?->id;
+                $emgQuery->where('staff_id', $staffId ?? -1);
+            }
+
+            $emergencyCases = $emgQuery->orderBy('arrival_at', 'desc')->get();
+        } else {
+            $emergencyCases = collect();
         }
 
-        $emergencyCases = $emgQuery->orderBy('arrival_at', 'desc')->get();
+        // Phase 4: Pass user's discount limit percent for client-side intercept in generateBillModal.
+        $discountService = app(\App\Services\DiscountControlService::class);
+        $userLimit = $discountService->getUserLimit($user);
+        $discountLimitPct = $userLimit ? (float)$userLimit->max_discount_percent : null;
 
-        return view('queue.index', compact('appointments', 'medicines', 'labTests', 'accounts', 'discountAccounts', 'radiologyServiceTypes', 'technicians', 'emergencyCases'));
+        return view('queue.index', compact('appointments', 'medicines', 'labTests', 'accounts', 'discountAccounts', 'radiologyServiceTypes', 'technicians', 'emergencyCases', 'discountLimitPct'));
     }
 
     public function liveJson()
     {
         $user = auth()->user();
-        
-        $query = Appointment::with(['patient', 'staff.user', 'department', 'labReports', 'prescriptions', 'bills', 'radiologyRequests'])
-                            ->whereDate('appointment_date', Carbon::today());
+
+        // Lab technicians may only see released lab reports; use a constrained eager load
+        $labReportsEager = $user->isLabTechnician()
+            ? ['labReports' => fn($q) => $q->where('is_released', true)]
+            : ['labReports'];
+
+        $query = Appointment::with(array_merge(
+                    $labReportsEager,
+                    ['patient', 'staff.user', 'department', 'prescriptions', 'bills', 'radiologyRequests']
+                ))
+                ->whereDate('appointment_date', Carbon::today());
 
         if ($user->isDoctor()) {
             $query->whereHas('staff', function($q) use ($user) {
@@ -127,6 +151,11 @@ class QueueController extends Controller
         $query = \App\Models\LabReport::where('patient_id', $patient->id)
             ->whereNull('bill_id');
 
+        // Lab technicians must only see released lab requests
+        if (auth()->user()->isLabTechnician()) {
+            $query->where('is_released', true);
+        }
+
         if ($appointmentId) {
             $query->where('appointment_id', $appointmentId);
         } else {
@@ -135,26 +164,34 @@ class QueueController extends Controller
 
         $reports = $query->with('labTests')->get();
 
+        $canViewPrices = auth()->user()->canViewLabPrices();
+
         $tests = [];
         foreach ($reports as $report) {
             if ($report->labTests->isNotEmpty()) {
                 foreach ($report->labTests as $test) {
-                    $tests[] = [
+                    $item = [
                         'id' => $test->id,
                         'report_id' => $report->id,
                         'name' => $test->name,
-                        'cost' => floatval($test->cost),
                     ];
+                    if ($canViewPrices) {
+                        $item['cost'] = floatval($test->cost);
+                    }
+                    $tests[] = $item;
                 }
             } elseif ($report->lab_test_id) {
                 $test = $report->labTest;
                 if ($test) {
-                    $tests[] = [
+                    $item = [
                         'id' => $test->id,
                         'report_id' => $report->id,
                         'name' => $test->name,
-                        'cost' => floatval($test->cost),
                     ];
+                    if ($canViewPrices) {
+                        $item['cost'] = floatval($test->cost);
+                    }
+                    $tests[] = $item;
                 }
             }
         }

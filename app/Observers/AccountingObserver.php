@@ -3,6 +3,7 @@
 namespace App\Observers;
 
 use App\Models\Bill;
+use App\Models\DiscountRequest;
 use App\Models\PharmacySale;
 use App\Models\Expense;
 use App\Models\Payroll;
@@ -16,6 +17,7 @@ use App\Models\ErpJournalEntry;
 use App\Models\ErpJournalLine;
 use App\Models\User;
 use App\Services\FinancialPostingEngine;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class AccountingObserver
@@ -58,9 +60,15 @@ class AccountingObserver
     public function billCreated(Bill $bill): void
     {
         try {
-            // 1. Check if invoice entry already exists
+            // Do not post accounting journal while awaiting discount authorization approval or if rejected/cancelled
+            if (in_array($bill->payment_status, ['pending_approval', 'rejected', 'cancelled'])) {
+                return;
+            }
+
+            // 1. Check if invoice entry already exists (exclude legacy billing-tagged insurance write-offs)
             $exists = ErpJournalEntry::where('source_module', 'billing')
                 ->where('source_id', $bill->id)
+                ->excludingLegacyWriteOffs()
                 ->exists();
 
             if ($exists) return;
@@ -74,9 +82,9 @@ class AccountingObserver
 
             $arAccount = $this->getAccountIdByCode('103000', 'asset'); // Accounts Receivable
 
-            // Support user-selected discount expense account if provided in notes or standard 420000
-            $customDiscountAccId = null;
-            if ($bill->notes) {
+            // Support user-selected discount expense account if provided on model, notes, or standard 508000
+            $customDiscountAccId = $bill->discount_account_id;
+            if (!$customDiscountAccId && $bill->notes) {
                 $decodedNotes = json_decode($bill->notes, true);
                 if (is_array($decodedNotes) && !empty($decodedNotes['discount_account_id'])) {
                     $customDiscountAccId = (int)$decodedNotes['discount_account_id'];
@@ -94,11 +102,12 @@ class AccountingObserver
                 }
             }
 
-            // Check standard 420000 if not explicitly selected
+            // Check standard 508000 / 420000 if not explicitly selected
             if (!$discountAccount) {
                 $stdAcc = Account::withoutGlobalScope('payment_methods_only')
-                    ->where('code', '420000')
+                    ->whereIn('code', ['508000', '420000'])
                     ->where('is_coa_only', true)
+                    ->orderBy('code', 'desc')
                     ->first();
                 if ($stdAcc) {
                     $discountAccount = $stdAcc->id;
@@ -172,73 +181,53 @@ class AccountingObserver
                 $this->postBillPayment($bill, $paid, $bill->account_id, "Initial payment on Bill {$bill->bill_number}");
             }
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to post bill journal entry: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
     public function billUpdated(Bill $bill): void
     {
         try {
-            // 1. Re-post header invoice journal entry if amount, discount, or tax changed
-            $origAmount   = (float)$bill->getOriginal('amount');
-            $origDiscount = (float)$bill->getOriginal('discount');
-            $origTax      = (float)$bill->getOriginal('tax');
-            $origNotes    = (string)$bill->getOriginal('notes');
+            // Do not post accounting journal while awaiting discount authorization approval or if rejected/cancelled
+            if (in_array($bill->payment_status, ['pending_approval', 'rejected', 'cancelled'])) {
+                return;
+            }
 
+            // 1. Re-post header invoice journal entry only if financial amounts, effective discount account,
+            //    revenue classification, or approval status transitioned
             $curAmount   = (float)$bill->amount;
             $curDiscount = (float)$bill->discount;
             $curTax      = (float)$bill->tax;
-            $curNotes    = (string)$bill->notes;
 
-            if ($origAmount != $curAmount || $origDiscount != $curDiscount || $origTax != $curTax || $origNotes != $curNotes) {
-                // Delete previous billing invoice journal entry
-                $this->deleteJournalEntries('billing', $bill->id);
+            if ($this->shouldRebuildBillingInvoiceJournal($bill)) {
+                // Delete previous billing invoice journal entry (never delete bad-debt write-offs)
+                $this->deleteBillInvoiceJournals($bill->id);
+
+                $date = $bill->bill_date ? $bill->bill_date->format('Y-m-d') : now()->format('Y-m-d');
+
+                // Reconcile any prior approved discount_adjustment GL reclassifications before re-posting billing
+                $this->reconcileDiscountAdjustments($bill, $date);
 
                 // Recreate with updated values
                 $total = (float)$bill->total;
 
                 $arAccount = $this->getAccountIdByCode('103000', 'asset');
-
-                // Custom discount account check
-                $customDiscountAccId = null;
-                if ($bill->notes) {
-                    $decodedNotes = json_decode($bill->notes, true);
-                    if (is_array($decodedNotes) && !empty($decodedNotes['discount_account_id'])) {
-                        $customDiscountAccId = (int)$decodedNotes['discount_account_id'];
-                    }
-                }
-
-                $discountAccount = null;
-                if ($customDiscountAccId) {
-                    $foundAcc = Account::withoutGlobalScope('payment_methods_only')
-                        ->where('id', $customDiscountAccId)
-                        ->where('is_coa_only', true)
-                        ->first();
-                    if ($foundAcc) {
-                        $discountAccount = $foundAcc->id;
-                    }
-                }
-
-                if (!$discountAccount) {
-                    $stdAcc = Account::withoutGlobalScope('payment_methods_only')
-                        ->where('code', '420000')
-                        ->where('is_coa_only', true)
-                        ->first();
-                    if ($stdAcc) {
-                        $discountAccount = $stdAcc->id;
-                    }
-                }
-
+                $discountAccount = $this->resolveEffectiveDiscountAccountId($bill->discount_account_id, $bill->notes);
                 $taxAccount = $this->getAccountIdByCode('203000', 'liability');
 
                 $lines = [];
-                $lines[] = [
-                    'account_id' => $arAccount,
-                    'debit' => $total,
-                    'credit' => 0.00,
-                    'description' => "Accounts Receivable (Updated) – Patient Bill {$bill->bill_number}"
-                ];
+                if ($total > 0) {
+                    $lines[] = [
+                        'account_id' => $arAccount,
+                        'debit' => $total,
+                        'credit' => 0.00,
+                        'description' => "Accounts Receivable (Updated) – Patient Bill {$bill->bill_number}"
+                    ];
+                }
 
                 if ($curDiscount > 0) {
                     if (!$discountAccount) {
@@ -274,16 +263,17 @@ class AccountingObserver
                     ];
                 }
 
-                $date = $bill->bill_date ? $bill->bill_date->format('Y-m-d') : now()->format('Y-m-d');
-                $this->postingEngine->post(
-                    date: $date,
-                    description: "Patient Billing Invoice (Updated) – {$bill->bill_number}",
-                    sourceModule: 'billing',
-                    sourceId: $bill->id,
-                    referenceNumber: $bill->bill_number,
-                    lines: $lines,
-                    createdBy: auth()->id() ?? 1
-                );
+                if (!empty($lines)) {
+                    $this->postingEngine->post(
+                        date: $date,
+                        description: "Patient Billing Invoice (Updated) – {$bill->bill_number}",
+                        sourceModule: 'billing',
+                        sourceId: $bill->id,
+                        referenceNumber: $bill->bill_number,
+                        lines: $lines,
+                        createdBy: auth()->id() ?? 1
+                    );
+                }
             }
 
             // 2. Adjust payment postings
@@ -305,8 +295,17 @@ class AccountingObserver
                     $this->postBillPaymentReversal($bill, $diff, $accountId, "Payment reduction/adjustment for Bill {$bill->bill_number}");
                 }
             }
-        } catch (\Exception $e) {
-            Log::error("Failed to post bill payment update journal entry: " . $e->getMessage());
+        } catch (\Throwable $e) {
+            Log::error("Failed to post bill update journal entry for Bill #{$bill->id} ({$bill->bill_number}): " . $e->getMessage(), [
+                'bill_id' => $bill->id,
+                'bill_number' => $bill->bill_number,
+                'transaction_level' => DB::transactionLevel(),
+                'exception' => $e,
+            ]);
+
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -341,19 +340,37 @@ class AccountingObserver
                 lines: $lines,
                 createdBy: auth()->id() ?? 1
             );
-        } catch (\Exception $e) {
-            Log::error("Failed to post bill payment reversal: " . $e->getMessage());
+        } catch (\Throwable $e) {
+            Log::error("Failed to post bill payment reversal for Bill #{$bill->id} ({$bill->bill_number}): " . $e->getMessage(), [
+                'bill_id' => $bill->id,
+                'bill_number' => $bill->bill_number,
+                'transaction_level' => DB::transactionLevel(),
+                'exception' => $e,
+            ]);
+
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
     public function billDeleted(Bill $bill): void
     {
         try {
-            // Delete associated journal entries to maintain integrity
-            $this->deleteJournalEntries('billing', $bill->id);
+            // Delete associated billing invoice & payment journal entries (never delete bad-debt write-offs)
+            $this->deleteBillInvoiceJournals($bill->id);
             $this->deleteJournalEntries('billing_payment', $bill->id);
-        } catch (\Exception $e) {
-            Log::error("Failed to clean up bill journal entries on delete: " . $e->getMessage());
+        } catch (\Throwable $e) {
+            Log::error("Failed to clean up bill journal entries on delete for Bill #{$bill->id} ({$bill->bill_number}): " . $e->getMessage(), [
+                'bill_id' => $bill->id,
+                'bill_number' => $bill->bill_number,
+                'transaction_level' => DB::transactionLevel(),
+                'exception' => $e,
+            ]);
+
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -409,8 +426,18 @@ class AccountingObserver
             }
 
             return $entry;
-        } catch (\Exception $e) {
-            Log::error("Failed to post bill payment: " . $e->getMessage());
+        } catch (\Throwable $e) {
+            Log::error("Failed to post bill payment for Bill #{$bill->id} ({$bill->bill_number}): " . $e->getMessage(), [
+                'bill_id' => $bill->id,
+                'bill_number' => $bill->bill_number,
+                'transaction_level' => DB::transactionLevel(),
+                'exception' => $e,
+            ]);
+
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
+
             return null;
         }
     }
@@ -421,6 +448,11 @@ class AccountingObserver
     public function pharmacySaleCreated(PharmacySale $sale): void
     {
         try {
+            // Do not post accounting entries while awaiting discount authorization approval
+            if ($sale->status === 'pending_approval') {
+                return;
+            }
+
             // 1. Invoice entry check
             $exists = ErpJournalEntry::where('source_module', 'pharmacy')
                 ->where('source_id', $sale->id)
@@ -572,8 +604,11 @@ class AccountingObserver
                 );
             }
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to post pharmacy sale: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -586,8 +621,11 @@ class AccountingObserver
                     $entry->lines()->delete();
                     $entry->delete();
                 });
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to clean up pharmacy sale entries on delete: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -657,8 +695,11 @@ class AccountingObserver
                 createdBy: auth()->id() ?? 1
             );
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to post expense journal entry: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -667,8 +708,11 @@ class AccountingObserver
         try {
             ErpJournalEntry::deleteSourceEntries('expense', $expense->id);
             $this->expenseCreated($expense);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to update expense journal entry: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -676,8 +720,11 @@ class AccountingObserver
     {
         try {
             ErpJournalEntry::deleteSourceEntries('expense', $expense->id);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to clean up expense journal entry: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -817,8 +864,11 @@ class AccountingObserver
                 createdBy: auth()->id() ?? (\App\Models\User::first()->id ?? null)
             );
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to post payroll journal entry: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -830,8 +880,11 @@ class AccountingObserver
                 $q->where('reference_type', Payroll::class)
                   ->orWhere('reference_type', 'App\\Models\\Payroll');
             })->where('reference_id', $payroll->id)->delete();
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to clean up payroll journal entry: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -956,8 +1009,11 @@ class AccountingObserver
             }
 
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to clean up salary advance journal: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -1016,8 +1072,11 @@ class AccountingObserver
 
 
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to post asset purchase: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -1077,8 +1136,11 @@ class AccountingObserver
 
 
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to update asset purchase accounting entry: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -1211,8 +1273,11 @@ class AccountingObserver
     {
         try {
             ErpJournalEntry::deleteSourceEntries('inventory_adjustment', $movement->id);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error("Failed to clean up stock adjustment journal: " . $e->getMessage());
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
         }
     }
 
@@ -1237,6 +1302,261 @@ class AccountingObserver
     {
         // Now handled via automatically generated Bill entries.
         return;
+    }
+
+    /**
+     * Delete ONLY patient billing invoice journals for a bill, protecting any legacy
+     * 'billing'-tagged insurance bad-debt write-off entries.
+     */
+    private function deleteBillInvoiceJournals(int $billId): void
+    {
+        $entries = ErpJournalEntry::where('source_module', 'billing')
+            ->where('source_id', $billId)
+            ->excludingLegacyWriteOffs()
+            ->get();
+
+        foreach ($entries as $entry) {
+            foreach ($entry->lines as $line) {
+                $line->delete();
+            }
+            $entry->delete();
+        }
+    }
+
+    /**
+     * Post balanced, idempotent `discount_adjustment_reversal` journals for any approved
+     * DiscountRequest on this bill that still has non-zero net unreversed GL shifts from
+     * historical `discount_adjustment` entries.
+     */
+    private function reconcileDiscountAdjustments(Bill $bill, string $date): void
+    {
+        // Canonical lock ordering: caller holds Bill lock, then lock DiscountRequest rows (by ascending ID),
+        // then lock related ErpJournalEntry rows.
+        $drqQuery = DiscountRequest::where('bill_id', $bill->id)
+            ->where('status', 'approved')
+            ->orderBy('id');
+        if (DB::transactionLevel() > 0) {
+            $drqQuery->lockForUpdate();
+        }
+        $approvedRequests = $drqQuery->get();
+
+        foreach ($approvedRequests as $drq) {
+            $entries = ErpJournalEntry::with('lines')
+                ->whereIn('source_module', ['discount_adjustment', 'discount_adjustment_reversal'])
+                ->where('source_id', $drq->id)
+                ->lockForUpdate()
+                ->get();
+
+            if ($entries->isEmpty()) {
+                continue;
+            }
+
+            $netCentsByAccount = [];
+            foreach ($entries as $entry) {
+                foreach ($entry->lines as $line) {
+                    $accId = (int)$line->account_id;
+                    $drCents = (int)round(((float)$line->debit) * 100);
+                    $crCents = (int)round(((float)$line->credit) * 100);
+                    $netCentsByAccount[$accId] = ($netCentsByAccount[$accId] ?? 0) + ($drCents - $crCents);
+                }
+            }
+
+            $nonZero = array_filter($netCentsByAccount, fn (int $cents) => $cents !== 0);
+            if (empty($nonZero)) {
+                continue;
+            }
+
+            if (array_sum($nonZero) !== 0) {
+                throw new \RuntimeException("Cannot reconcile discount adjustments for DiscountRequest #{$drq->id} ({$drq->request_number}): historical net adjustment cents do not sum to zero.");
+            }
+
+            $refNumber = $drq->request_number ?: $bill->bill_number;
+            $accountNames = Account::withoutGlobalScope('payment_methods_only')
+                ->whereIn('id', array_keys($nonZero))
+                ->get()
+                ->keyBy('id');
+
+            $reversalLines = [];
+            foreach ($nonZero as $accId => $netCents) {
+                $acc = $accountNames->get($accId);
+                $accLabel = $acc ? "{$acc->code} ({$acc->name})" : "Account #{$accId}";
+                $amount = round(abs($netCents) / 100, 2);
+
+                if ($netCents > 0) {
+                    $reversalLines[] = [
+                        'account_id'  => $accId,
+                        'debit'       => 0.00,
+                        'credit'      => $amount,
+                        'description' => "Reverse prior discount reclassification from {$accLabel} – Bill {$bill->bill_number} / Ref: {$refNumber}",
+                    ];
+                } else {
+                    $reversalLines[] = [
+                        'account_id'  => $accId,
+                        'debit'       => $amount,
+                        'credit'      => 0.00,
+                        'description' => "Restore original discount allocation on {$accLabel} – Bill {$bill->bill_number} / Ref: {$refNumber}",
+                    ];
+                }
+            }
+
+            $this->postingEngine->post(
+                date: $date,
+                description: "Discount Adjustment Reversal (Bill Update Reconciliation) – {$bill->bill_number} (Ref: {$refNumber})",
+                sourceModule: 'discount_adjustment_reversal',
+                sourceId: $drq->id,
+                referenceNumber: $refNumber,
+                lines: $reversalLines,
+                createdBy: auth()->id() ?? 1
+            );
+        }
+    }
+
+    /**
+     * Determine whether an update to a Bill alters any financial figures, discount account
+     * mapping, approval posting eligibility, or service revenue breakdown.
+     */
+    private function shouldRebuildBillingInvoiceJournal(Bill $bill): bool
+    {
+        $origStatus = (string)$bill->getOriginal('payment_status');
+        $curStatus  = (string)$bill->payment_status;
+
+        if (
+            in_array($origStatus, ['pending_approval', 'rejected', 'cancelled'], true) &&
+            !in_array($curStatus, ['pending_approval', 'rejected', 'cancelled'], true)
+        ) {
+            return true;
+        }
+
+        $origAmountCents   = (int)round(((float)$bill->getOriginal('amount')) * 100);
+        $curAmountCents    = (int)round(((float)$bill->amount) * 100);
+        $origDiscountCents = (int)round(((float)$bill->getOriginal('discount')) * 100);
+        $curDiscountCents  = (int)round(((float)$bill->discount) * 100);
+        $origTaxCents      = (int)round(((float)$bill->getOriginal('tax')) * 100);
+        $curTaxCents       = (int)round(((float)$bill->tax) * 100);
+
+        if (
+            $origAmountCents !== $curAmountCents ||
+            $origDiscountCents !== $curDiscountCents ||
+            $origTaxCents !== $curTaxCents
+        ) {
+            return true;
+        }
+
+        $origNotes = $bill->getOriginal('notes');
+        $curNotes  = $bill->notes;
+
+        if ($curDiscountCents > 0) {
+            $origDiscAccId = $this->resolveEffectiveDiscountAccountId($bill->getOriginal('discount_account_id'), $origNotes);
+            $curDiscAccId  = $this->resolveEffectiveDiscountAccountId($bill->discount_account_id, $curNotes);
+            if ($origDiscAccId !== $curDiscAccId) {
+                return true;
+            }
+        }
+
+        $origItems = $this->extractNormalizedBillItems($origNotes);
+        $curItems  = $this->extractNormalizedBillItems($curNotes);
+        if ($origItems !== $curItems) {
+            return true;
+        }
+
+        $origApptId = $bill->getOriginal('appointment_id') ? (int)$bill->getOriginal('appointment_id') : null;
+        $curApptId  = $bill->appointment_id ? (int)$bill->appointment_id : null;
+        $origAdmId  = $bill->getOriginal('admission_id') ? (int)$bill->getOriginal('admission_id') : null;
+        $curAdmId   = $bill->admission_id ? (int)$bill->admission_id : null;
+
+        if ($origApptId !== $curApptId || $origAdmId !== $curAdmId) {
+            return true;
+        }
+
+        if (empty($origItems) && empty($curItems)) {
+            $origFallbackCode = $this->resolveFallbackNotesRevenueCode($origNotes, $origAdmId);
+            $curFallbackCode  = $this->resolveFallbackNotesRevenueCode($curNotes, $curAdmId);
+            if ($origFallbackCode !== $curFallbackCode) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function resolveEffectiveDiscountAccountId($columnAccountId, ?string $rawNotes): ?int
+    {
+        $customDiscountAccId = $columnAccountId ? (int)$columnAccountId : null;
+        if (!$customDiscountAccId && $rawNotes) {
+            $decodedNotes = json_decode($rawNotes, true);
+            if (is_array($decodedNotes) && !empty($decodedNotes['discount_account_id'])) {
+                $customDiscountAccId = (int)$decodedNotes['discount_account_id'];
+            }
+        }
+
+        if ($customDiscountAccId) {
+            $foundAcc = Account::withoutGlobalScope('payment_methods_only')
+                ->where('id', $customDiscountAccId)
+                ->where('is_coa_only', true)
+                ->first();
+            if ($foundAcc) {
+                return (int)$foundAcc->id;
+            }
+        }
+
+        $stdAcc = Account::withoutGlobalScope('payment_methods_only')
+            ->whereIn('code', ['508000', '420000'])
+            ->where('is_coa_only', true)
+            ->orderBy('code', 'desc')
+            ->first();
+
+        return $stdAcc ? (int)$stdAcc->id : null;
+    }
+
+    private function extractNormalizedBillItems(?string $rawNotes): array
+    {
+        if (empty($rawNotes)) {
+            return [];
+        }
+        $decoded = is_array($rawNotes) ? $rawNotes : json_decode($rawNotes, true);
+        if (!is_array($decoded) || empty($decoded['items']) || !is_array($decoded['items'])) {
+            return [];
+        }
+
+        $normalized = [];
+        foreach ($decoded['items'] as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $normalized[] = [
+                'type'   => strtolower(trim((string)($item['type'] ?? ''))),
+                'id'     => $item['id'] ?? null,
+                'amount' => round((float)($item['amount'] ?? $item['cost'] ?? 0), 2),
+            ];
+        }
+
+        return $normalized;
+    }
+
+    private function resolveFallbackNotesRevenueCode(?string $rawNotes, ?int $admissionId): string
+    {
+        if ($admissionId) {
+            return '402000';
+        }
+
+        $notes = strtolower((string)($rawNotes ?? ''));
+        if (strpos($notes, 'lab') !== false || strpos($notes, 'test') !== false) {
+            return '404000';
+        }
+        if (strpos($notes, 'radio') !== false || strpos($notes, 'xray') !== false || strpos($notes, 'scan') !== false) {
+            return '405000';
+        }
+        if (strpos($notes, 'pharmacy') !== false || strpos($notes, 'medicine') !== false) {
+            return '403000';
+        }
+        if (strpos($notes, 'ambulance') !== false) {
+            return '406000';
+        }
+        if (strpos($notes, 'blood') !== false) {
+            return '407000';
+        }
+
+        return '401000';
     }
 
     /**

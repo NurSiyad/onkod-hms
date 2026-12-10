@@ -112,6 +112,29 @@
         </div>
     @endif
 
+    @if(!$labReport->is_released)
+        <div class="alert alert-warning d-flex justify-content-between align-items-center shadow-sm d-print-none mb-4" role="alert">
+            <div>
+                <i class="fa-solid fa-clock-rotate-left fa-lg me-2"></i>
+                <strong>Awaiting Reception Release:</strong> This lab request was ordered by the doctor and must be released by Reception before results can be processed.
+            </div>
+            @if(!auth()->user()->isDoctor() && !auth()->user()->isLabTechnician())
+                @if($labReport->bill_id)
+                <form action="{{ route('lab_reports.release', $labReport->id) }}" method="POST" class="d-inline ms-3 release-lab-form">
+                    @csrf
+                    <button type="button" class="btn btn-sm btn-success fw-bold text-white shadow-sm release-lab-btn">
+                        <i class="fa-solid fa-paper-plane me-1"></i> Release to Lab
+                    </button>
+                </form>
+                @else
+                <a href="{{ route('bills.create', array_filter(['patient_id' => $labReport->patient_id, 'appointment_id' => $labReport->appointment_id])) }}" class="btn btn-sm btn-outline-warning fw-bold ms-3" title="A patient bill must be created before releasing this request">
+                    <i class="fa-solid fa-file-invoice-dollar me-1"></i> Create Bill to Release
+                </a>
+                @endif
+            @endif
+        </div>
+    @endif
+
     <div class="row">
         <!-- Main Document Column -->
         <div class="col-lg-8 mb-4">
@@ -2421,6 +2444,267 @@ span.lab-show-in-request-print {
 #printable-lab-report.pdf-mode .lab-hide-tests-bar-print {
     display: none !important;
 }
+
+/* ── Dark Mode Overrides (Screen Only, Preserving Print Fidelity) ── */
+@media screen {
+    /* 1. Main Document Card */
+    [data-theme="dark"] .lab-main-card {
+        background-color: var(--dm-surface, #1e293b) !important;
+        border-color: var(--dm-border, #334155) !important;
+        color: var(--dm-text, #f1f5f9) !important;
+    }
+    [data-theme="dark"] .lab-main-card .bg-light {
+        background-color: var(--dm-surface2, #0f172a) !important;
+        border-color: var(--dm-border, #334155) !important;
+        color: var(--dm-text, #f1f5f9) !important;
+    }
+    [data-theme="dark"] .lab-main-card .text-dark {
+        color: var(--dm-text, #f1f5f9) !important;
+    }
+    [data-theme="dark"] .lab-main-card .table {
+        color: var(--dm-text, #f1f5f9) !important;
+    }
+    [data-theme="dark"] .lab-main-card .table th,
+    [data-theme="dark"] .lab-main-card .table td {
+        border-color: var(--dm-border, #334155) !important;
+        color: var(--dm-text, #f1f5f9) !important;
+    }
+
+    /* 2. Patient Information Card & Clinical Attribution Card */
+    [data-theme="dark"] .lab-info-card {
+        background: var(--dm-surface2, #2d3748) !important;
+        border-color: var(--dm-border, #374151) !important;
+    }
+    [data-theme="dark"] .lab-card-name {
+        color: var(--dm-text, #f9fafb) !important;
+    }
+    [data-theme="dark"] .lab-card-header-label,
+    [data-theme="dark"] .lab-card-meta-line {
+        color: var(--dm-text-muted, #9ca3af) !important;
+    }
+    [data-theme="dark"] .lab-patient-badge {
+        background: var(--dm-surface, #1f2937) !important;
+        color: var(--dm-text, #f9fafb) !important;
+        border-color: var(--dm-border, #374151) !important;
+    }
+
+    /* 3. Tests Ordered Summary Bar */
+    [data-theme="dark"] .lab-tests-bar {
+        background: var(--dm-surface2, #2d3748) !important;
+        border-color: var(--dm-border, #374151) !important;
+    }
+    [data-theme="dark"] .lab-tests-bar-label {
+        color: var(--dm-text-muted, #9ca3af) !important;
+    }
+
+    /* 4. Sub-Test Section Header Cards */
+    [data-theme="dark"] .rm-section-group-card,
+    [data-theme="dark"] .rm-section-group-row td {
+        background-color: var(--dm-surface2, #2d3748) !important;
+        border-top-color: var(--dm-border, #374151) !important;
+        border-bottom-color: var(--dm-border, #374151) !important;
+        border-left-color: var(--dm-text-muted, #9ca3af) !important;
+    }
+    [data-theme="dark"] .rm-section-group-name {
+        color: var(--dm-text, #f9fafb) !important;
+    }
+
+    /* 5, 6, 7. Results Table Wrapper Cards, Table Headers & Hover Rows */
+    [data-theme="dark"] .rm-report-table-responsive {
+        background: var(--dm-surface, #1f2937) !important;
+        border-color: var(--dm-border, #374151) !important;
+    }
+    [data-theme="dark"] .rm-report-table thead th {
+        background-color: var(--dm-surface2, #2d3748) !important;
+        color: var(--dm-text, #f9fafb) !important;
+        border-color: var(--dm-border, #374151) !important;
+    }
+    [data-theme="dark"] .rm-report-table tbody td {
+        border-color: var(--dm-border, #374151) !important;
+        color: var(--dm-text, #f9fafb) !important;
+    }
+    [data-theme="dark"] .rm-report-table tbody tr:hover td {
+        background-color: rgba(255, 255, 255, 0.04) !important;
+    }
+    [data-theme="dark"] .rm-col-name .rm-param-name,
+    [data-theme="dark"] .rm-col-result .lab-result-val {
+        color: var(--dm-text, #f9fafb) !important;
+    }
+    [data-theme="dark"] .rm-col-range .lab-range-col {
+        color: var(--dm-text-muted, #9ca3af) !important;
+    }
+    [data-theme="dark"] .rm-param-code {
+        background-color: var(--dm-surface2, #2d3748) !important;
+        color: var(--dm-text-muted, #9ca3af) !important;
+        border-color: var(--dm-border, #374151) !important;
+    }
+
+    /* 8, 9, 10, 11. Clinical Findings, Conclusion, Recommendations & Doctor Notes Boxes */
+    [data-theme="dark"] .lab-content-box {
+        background: var(--dm-surface2, #2d3748) !important;
+        border-color: var(--dm-border, #374151) !important;
+        color: var(--dm-text, #f9fafb) !important;
+    }
+
+    /* 12. Attached Lab Sheet Notice */
+    [data-theme="dark"] .lab-attachment-box {
+        background-color: var(--dm-surface2, #2d3748) !important;
+        border-color: var(--dm-border, #374151) !important;
+        color: var(--dm-text, #f9fafb) !important;
+    }
+
+    /* Signatures Block Text in Screen Dark Mode */
+    [data-theme="dark"] .lab-sig-name {
+        color: var(--dm-text, #f9fafb) !important;
+    }
+    [data-theme="dark"] .lab-sig-role,
+    [data-theme="dark"] .lab-sig-date {
+        color: var(--dm-text-muted, #9ca3af) !important;
+    }
+    [data-theme="dark"] .lab-sig-section {
+        border-top-color: var(--dm-border, #374151) !important;
+    }
+
+    /* Doctor Pending Investigations Table (if viewed by doctor in screen dark mode) */
+    [data-theme="dark"] .lab-print-table tbody td {
+        border-color: var(--dm-border, #374151) !important;
+        color: var(--dm-text, #f9fafb) !important;
+    }
+    [data-theme="dark"] .lab-print-table tbody tr.lab-table-row {
+        background-color: transparent !important;
+    }
+
+    /* 13 & 14. Sidebar: Referral & Staff Card and Print & Export Actions Card */
+    [data-theme="dark"] .lab-page-container .col-lg-4 .card {
+        background-color: var(--dm-surface, #1f2937) !important;
+        border-color: var(--dm-border, #374151) !important;
+        color: var(--dm-text, #f9fafb) !important;
+    }
+    [data-theme="dark"] .lab-page-container .col-lg-4 .card-header {
+        background-color: var(--dm-surface2, #2d3748) !important;
+        border-color: var(--dm-border, #374151) !important;
+    }
+    [data-theme="dark"] .lab-page-container .col-lg-4 .card-header .text-dark {
+        color: var(--dm-text, #f9fafb) !important;
+    }
+    [data-theme="dark"] .lab-page-container .col-lg-4 li.border-bottom {
+        border-color: var(--dm-border, #374151) !important;
+    }
+    [data-theme="dark"] .lab-page-container .col-lg-4 .btn-outline-secondary {
+        color: var(--dm-text, #f9fafb) !important;
+        border-color: var(--dm-border, #374151) !important;
+    }
+    [data-theme="dark"] .lab-page-container .col-lg-4 .btn-outline-secondary:hover {
+        background-color: var(--dm-surface2, #2d3748) !important;
+        color: #ffffff !important;
+    }
+
+    /* Action Header Button in Screen Dark Mode */
+    [data-theme="dark"] .lab-page-container .rm-modal-header .btn-light {
+        background-color: var(--dm-surface2, #2d3748) !important;
+        border-color: var(--dm-border, #374151) !important;
+        color: var(--dm-text, #f9fafb) !important;
+    }
+
+    /* ── Dark Mode Text Contrast Corrections (Screen Only) ── */
+    [data-theme="dark"] .lab-hospital-name {
+        color: var(--dm-text, #f9fafb) !important;
+    }
+
+    [data-theme="dark"] .lab-detail-line,
+    [data-theme="dark"] .lab-detail-line span,
+    [data-theme="dark"] .lab-detail-line i {
+        color: var(--dm-text-muted, #9ca3af) !important;
+    }
+
+    [data-theme="dark"] .lab-custom-header-text {
+        background-color: var(--dm-surface2, #2d3748) !important;
+        border-color: var(--dm-border, #374151) !important;
+        color: var(--dm-text, #f9fafb) !important;
+    }
+
+    [data-theme="dark"] .lab-diag-heading {
+        color: var(--dm-text, #f9fafb) !important;
+    }
+
+    [data-theme="dark"] .lab-diag-meta-row,
+    [data-theme="dark"] .lab-diag-date {
+        color: var(--dm-text-muted, #9ca3af) !important;
+    }
+
+    [data-theme="dark"] .lab-diag-rp,
+    [data-theme="dark"] .lab-diag-rp strong {
+        color: var(--dm-text, #f9fafb) !important;
+    }
+
+    [data-theme="dark"] .lab-section-title {
+        color: var(--dm-text, #f9fafb) !important;
+    }
+
+    [data-theme="dark"] .lab-main-card .text-theme {
+        color: #38bdf8 !important;
+    }
+
+    [data-theme="dark"] .lab-badge-label {
+        color: var(--dm-text-muted, #9ca3af) !important;
+    }
+
+    [data-theme="dark"] .rm-section-group-name i.text-secondary {
+        color: var(--dm-text-muted, #9ca3af) !important;
+    }
+
+    [data-theme="dark"] .rm-col-name .text-muted {
+        color: var(--dm-text-muted, #9ca3af) !important;
+    }
+
+    [data-theme="dark"] .rm-report-table tbody td {
+        color: var(--dm-text, #f9fafb) !important;
+    }
+
+    [data-theme="dark"] .lab-sig-line {
+        border-bottom-color: #64748b !important;
+    }
+
+    [data-theme="dark"] .lab-main-card .print-footer,
+    [data-theme="dark"] .lab-main-card .footer-disclaimer,
+    [data-theme="dark"] .lab-main-card .footer-printed-by,
+    [data-theme="dark"] .lab-main-card .footer-custom,
+    [data-theme="dark"] .lab-main-card .footer-meta {
+        color: var(--dm-text-muted, #9ca3af) !important;
+    }
+
+    [data-theme="dark"] .lab-main-card .footer-spacer {
+        color: var(--dm-border, #4b5563) !important;
+    }
+}
 </style>
 @endsection
+
+@push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    $(document).on('click', '.release-lab-btn', function(e) {
+        e.preventDefault();
+        const btn = $(this);
+        const form = btn.closest('form');
+        if (btn.data('submitting')) return;
+        Swal.fire({
+            title: 'Release Laboratory Request?',
+            text: 'Are you sure you want to release this laboratory request to the Laboratory Technician?',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Yes, Release',
+            cancelButtonText: 'Cancel',
+            confirmButtonColor: '#198754',
+            cancelButtonColor: '#6c757d',
+        }).then((result) => {
+            if (result.isConfirmed) {
+                btn.data('submitting', true).prop('disabled', true).html('<i class="fa-solid fa-spinner fa-spin me-1"></i> Releasing...');
+                form.submit();
+            }
+        });
+    });
+});
+</script>
+@endpush
 

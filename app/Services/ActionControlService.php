@@ -40,6 +40,25 @@ class ActionControlService
                             'patients.print'          => 'Print Patients Table Button',
                         ],
                     ],
+                    'Patient Profile Tabs' => [
+                        'icon' => 'fa-folder-tree',
+                        'actions' => [
+                            'patients.tab_appointments'   => 'Appointments Tab (Patient Directory)',
+                            'patients.tab_admissions'     => 'Admissions Tab (Patient Directory)',
+                            'patients.tab_emergency'      => 'Emergency Tab (Patient Directory)',
+                            'patients.tab_bills'          => 'Bills Tab (Patient Directory)',
+                            'patients.tab_prescriptions'  => 'Prescriptions Tab (Patient Directory)',
+                            'patients.tab_pharmacy'       => 'Pharmacy Sales Tab (Patient Directory)',
+                            'patients.tab_labs'           => 'Lab Reports Tab (Patient Directory)',
+                            'patients.tab_radiology'      => 'Radiology Tab (Patient Directory)',
+                            'patients.tab_operations'     => 'Operations Tab (Patient Directory)',
+                            'patients.tab_referrals'      => 'Referrals Tab (Patient Directory)',
+                            'patients.tab_ambulance'      => 'Ambulance Tab (Patient Directory)',
+                            'patients.tab_maternity'      => 'Maternity Tab (Patient Directory)',
+                            'patients.tab_blood_requests' => 'Blood Requests Tab (Patient Directory)',
+                            'patients.tab_blood_issues'   => 'Blood Issues Tab (Patient Directory)',
+                        ],
+                    ],
                     'Medical Report' => [
                         'icon' => 'fa-file-medical',
                         'actions' => [
@@ -70,6 +89,7 @@ class ActionControlService
                             'appointments.cancel'     => 'Cancel Appointment Button (Queue/List)',
                             'appointments.complete'   => 'Complete Appointment Button (Queue)',
                             'appointments.start'      => 'Start / In-Progress Button (Queue)',
+                            'queue.emergency_cases'   => 'Emergency Cases Table (Today\'s Queue)',
                         ],
                     ],
                 ],
@@ -91,6 +111,22 @@ class ActionControlService
                             'billing.download_pdf'    => 'Download Bill PDF Button',
                         ],
                     ],
+                    'Discount Approvals' => [
+                        'icon' => 'fa-tags',
+                        'actions' => [
+                            'discounts.view_requests'    => 'View Discount Requests Queue / Page',
+                            'discounts.create_request'   => 'Create Standalone Discount Request Button',
+                            'discounts.approve_request'  => 'Approve Discount Request Button',
+                            'discounts.reject_request'   => 'Reject Discount Request Button',
+                            'discounts.correct_approved' => 'Correct Approved Discount Account Button',
+                        ],
+                    ],
+                    'Discount Limits' => [
+                        'icon' => 'fa-sliders',
+                        'actions' => [
+                            'discount.manage_limits'     => 'Configure & Manage Discount Limits Actions',
+                        ],
+                    ],
                     'Financial Accounts' => [
                         'icon' => 'fa-building-columns',
                         'actions' => [
@@ -108,6 +144,58 @@ class ActionControlService
                             'expenses.edit'           => 'Edit Expense Icon/Button',
                             'expenses.delete'         => 'Delete Expense Icon/Button',
                             'expenses.approve'        => 'Approve Expense Button',
+                        ],
+                    ],
+                ],
+            ],
+
+            // ── Insurance Management ────────────────────────────────────────
+            'Insurance Management' => [
+                'icon' => 'fa-shield-halved',
+                'items' => [
+                    'Insurance Claims & Dashboard' => [
+                        'icon' => 'fa-chart-pie',
+                        'actions' => [
+                            'insurance.view'                   => 'View Insurance Dashboard & Claim Details',
+                            'insurance.claims.adjudicate'      => 'Adjudicate Insurance Claim Button',
+                            'insurance.claims.resolve_dispute' => 'Resolve Disputed Claim Button',
+                            'insurance.claims.remittance'      => 'Record Cash Remittance Button',
+                        ],
+                    ],
+                    'Patient Insurance Cards' => [
+                        'icon' => 'fa-id-card',
+                        'actions' => [
+                            'insurance.cards.view'   => 'View Patient Insurance Cards',
+                            'insurance.cards.create' => 'Register Patient Insurance Card Button',
+                            'insurance.cards.edit'   => 'Edit Patient Insurance Card Icon/Button',
+                            'insurance.cards.delete' => 'Delete Patient Insurance Card Button',
+                        ],
+                    ],
+                    'Insurance Coverage Plans' => [
+                        'icon' => 'fa-file-contract',
+                        'actions' => [
+                            'insurance.plans.view'   => 'View Insurance Coverage Plans',
+                            'insurance.plans.create' => 'Create Insurance Coverage Plan Button',
+                            'insurance.plans.edit'   => 'Edit Insurance Coverage Plan Icon/Button',
+                            'insurance.plans.delete' => 'Delete Insurance Coverage Plan Button',
+                        ],
+                    ],
+                    'Insurance Providers' => [
+                        'icon' => 'fa-building-shield',
+                        'actions' => [
+                            'insurance.providers.view'   => 'View Insurance Providers',
+                            'insurance.providers.create' => 'Create Insurance Provider Button',
+                            'insurance.providers.edit'   => 'Edit Insurance Provider Icon/Button',
+                            'insurance.providers.delete' => 'Delete Insurance Provider Button',
+                        ],
+                    ],
+                    'Employer Organizations' => [
+                        'icon' => 'fa-building',
+                        'actions' => [
+                            'insurance.organizations.view'   => 'View Employer Organizations',
+                            'insurance.organizations.create' => 'Create Employer Organization Button',
+                            'insurance.organizations.edit'   => 'Edit Employer Organization Icon/Button',
+                            'insurance.organizations.delete' => 'Delete Employer Organization Button',
                         ],
                     ],
                 ],
@@ -276,6 +364,7 @@ class ActionControlService
                             'blood_bank.approve'      => 'Approve Blood Request Button',
                             'blood_bank.reject'       => 'Reject Blood Request Button',
                             'blood_bank.dispense'     => 'Issue / Dispense Blood Bags Button',
+                            'blood_bank.delete'       => 'Delete Blood Request Button',
                             'blood_bank.transfer'     => 'Transfer Blood Stock Button',
                             'blood_donors.create'     => 'Register Blood Donor Button',
                             'blood_donors.edit'       => 'Edit Donor Icon/Button',
@@ -315,6 +404,9 @@ class ActionControlService
                             'maternity.create'             => 'Create Maternity / Pregnancy Profile Button',
                             'maternity.edit'               => 'Edit Maternity Record Button',
                             'maternity.delete'             => 'Delete Maternity Record Button',
+                            'maternity.anc'                => 'Antenatal Care (ANC) Actions',
+                            'maternity.delivery'           => 'Labour & Delivery Actions',
+                            'maternity.newborn'            => 'Newborn Records Actions',
                             'maternity.partograph.view'    => 'View Partograph Chart Button',
                             'maternity.partograph.create'  => 'Create Partograph Button',
                             'maternity.partograph.edit'    => 'Edit Partograph Button',
@@ -457,6 +549,7 @@ class ActionControlService
                     'Purchase Orders' => [
                         'icon' => 'fa-file-invoice',
                         'actions' => [
+                            'purchase_orders.view'           => 'View Purchase Order / Invoice Details Icon',
                             'purchase_orders.create'         => 'Generate Purchase Order Button',
                             'purchase_orders.edit'           => 'Edit Purchase Order Icon/Button',
                             'purchase_orders.delete'         => 'Delete Purchase Order Button',
@@ -490,6 +583,8 @@ class ActionControlService
                         'icon' => 'fa-credit-card',
                         'actions' => [
                             'vendor_payments.create'         => 'Record Vendor AP Payment Button',
+                            'vendor_payments.edit'           => 'Edit Vendor AP Payment Icon/Button',
+                            'vendor_payments.delete'         => 'Delete / Reverse Vendor AP Payment Button',
                         ],
                     ],
                 ],
@@ -502,6 +597,12 @@ class ActionControlService
                     'General Ledger & Accounts' => [
                         'icon' => 'fa-book-journal-whills',
                         'actions' => [
+                            'erp_coa.view'               => 'View COA Account Details Icon/Button',
+                            'erp_coa.create'             => 'Add Account Button (Chart of Accounts)',
+                            'erp_coa.edit'               => 'Edit Account Icon/Button (Chart of Accounts)',
+                            'erp_coa.delete'             => 'Delete Account Icon/Button (Chart of Accounts)',
+                            'erp_coa.view_inactive'      => 'View Inactive Accounts Button & List',
+                            'erp_coa.reactivate'         => 'Reactivate Inactive Account Button',
                             'systematic_journals.view'   => 'View Systematic Journal Entry Icon/Button',
                             'systematic_journals.edit'   => 'Edit Systematic Journal Entry Button',
                             'systematic_journals.delete' => 'Delete Systematic Journal Entry Button',
@@ -540,6 +641,7 @@ class ActionControlService
                             'inventory_items.create'         => 'Add New Inventory Item Button',
                             'inventory_items.edit'           => 'Edit Inventory Item Icon/Button',
                             'inventory_items.delete'         => 'Delete Inventory Item Button',
+                            'inventory_categories.manage'    => 'Edit / Delete Inventory Categories Buttons',
                             'inventory_stock.adjust'         => 'Adjust Stock / Opening Balance Button',
                             'inventory_requests.create'      => 'Create Stock Requisition Button',
                             'inventory_requests.approve'     => 'Approve / Issue Stock Request Buttons',
@@ -736,6 +838,8 @@ class ActionControlService
     {
         $isDefaultAll = ($roleActions === null);
         $roleActions = $roleActions ?? [];
+        $legacyPatientTabsDefault = !$isDefaultAll && self::isLegacyPatientTabsDefault($roleActions);
+        $legacyErpCoaDefault      = !$isDefaultAll && self::isLegacyErpCoaDefault($roleActions);
         $def = static::treeDefinition();
         $result = [];
 
@@ -750,7 +854,9 @@ class ActionControlService
                 $checked = 0;
 
                 foreach (array_keys($actions) as $actKey) {
-                    if ($isDefaultAll || in_array($actKey, $roleActions)) {
+                    $defaultGranted = ($legacyPatientTabsDefault && in_array($actKey, self::patientTabKeys(), true))
+                        || ($legacyErpCoaDefault && in_array($actKey, self::erpCoaKeys(), true));
+                    if ($isDefaultAll || $defaultGranted || in_array($actKey, $roleActions, true)) {
                         $checked++;
                     }
                 }
@@ -803,13 +909,27 @@ class ActionControlService
     {
         return [
             // Patients
-            'patients.view'           => 'patients.view',
-            'patients.edit'           => 'patients.edit',
-            'patients.delete'         => 'patients.delete',
-            'patients.quick_create'   => 'patients.create',
-            'patients.medical_report' => 'medical_reports.view',
-            'patients.export'         => 'patients.export',
-            'patients.print'          => 'patients.print',
+            'patients.view'               => 'patients.view',
+            'patients.edit'               => 'patients.edit',
+            'patients.delete'             => 'patients.delete',
+            'patients.quick_create'       => 'patients.create',
+            'patients.medical_report'     => 'medical_reports.view',
+            'patients.export'             => 'patients.export',
+            'patients.print'              => 'patients.print',
+            'patients.tab_appointments'   => 'patients.view',
+            'patients.tab_admissions'     => 'patients.view',
+            'patients.tab_emergency'      => 'patients.view',
+            'patients.tab_bills'          => 'patients.view',
+            'patients.tab_prescriptions'  => 'patients.view',
+            'patients.tab_pharmacy'       => 'patients.view',
+            'patients.tab_labs'           => 'patients.view',
+            'patients.tab_radiology'      => 'patients.view',
+            'patients.tab_operations'     => 'patients.view',
+            'patients.tab_referrals'      => 'patients.view',
+            'patients.tab_ambulance'      => 'patients.view',
+            'patients.tab_maternity'      => 'patients.view',
+            'patients.tab_blood_requests' => 'patients.view',
+            'patients.tab_blood_issues'   => 'patients.view',
 
             // Appointments & Queue
             'appointments.view'       => 'appointments.view',
@@ -821,6 +941,7 @@ class ActionControlService
             'appointments.start'      => 'appointments.edit',
             'appointments.quick_book' => 'appointments.create',
             'appointments.book'       => 'appointments.create',
+            'queue.emergency_cases'   => 'emergency.view',
 
             // Doctors & Staff
             'doctors.view'            => 'staff.view',
@@ -846,6 +967,14 @@ class ActionControlService
             'billing.record_payment'  => 'billing.record_payment',
             'billing.print'           => 'billing.print',
             'billing.download_pdf'    => 'billing.print',
+
+            // Discount Control
+            'discounts.view_requests'    => 'discounts.view_requests',
+            'discounts.create_request'   => 'discounts.create_request',
+            'discounts.approve_request'  => 'discounts.approve_request',
+            'discounts.reject_request'   => 'discounts.reject_request',
+            'discounts.correct_approved' => 'discounts.correct_approved',
+            'discount.manage_limits'     => 'discount.manage_limits',
 
             // IPD Admissions, Wards & Beds
             'admissions.view'         => 'admissions.view',
@@ -912,8 +1041,9 @@ class ActionControlService
             // Blood Bank
             'blood_bank.view'         => 'blood_bank.view',
             'blood_bank.approve'      => 'blood_bank.approve',
-            'blood_bank.reject'       => 'blood_bank.delete',
+            'blood_bank.reject'       => 'blood_bank.approve',
             'blood_bank.dispense'     => 'blood_bank.dispense',
+            'blood_bank.delete'       => 'blood_bank.delete',
             'blood_bank.transfer'     => 'blood_bank.create',
             'blood_donors.create'     => 'blood_bank.create',
             'blood_donors.edit'       => 'blood_bank.edit',
@@ -1001,7 +1131,13 @@ class ActionControlService
             'expenses.delete'         => 'expenses.delete',
             'expenses.approve'        => 'expenses.approve',
 
-            // Systematic Journal Entries
+            // Systematic Journal Entries & ERP Chart of Accounts
+            'erp_coa.view'               => 'erp.view',
+            'erp_coa.create'             => 'erp.create',
+            'erp_coa.edit'               => 'erp.edit',
+            'erp_coa.delete'             => 'erp.delete',
+            'erp_coa.view_inactive'      => 'erp.view',
+            'erp_coa.reactivate'         => 'erp.edit',
             'systematic_journals.view'   => 'erp.view',
             'systematic_journals.edit'   => 'erp.edit',
             'systematic_journals.delete' => 'erp.delete',
@@ -1015,6 +1151,7 @@ class ActionControlService
             'purchase_requisitions.edit'     => 'procurement.edit',
             'purchase_requisitions.delete'   => 'procurement.delete',
             'purchase_requisitions.approve'  => 'procurement.approve',
+            'purchase_orders.view'           => 'procurement.view',
             'purchase_orders.create'         => 'procurement.create',
             'purchase_orders.edit'           => 'procurement.edit',
             'purchase_orders.delete'         => 'procurement.delete',
@@ -1028,12 +1165,17 @@ class ActionControlService
             'supplier_returns.delete'        => 'procurement.delete',
             'supplier_returns.print'         => 'procurement.print',
             'vendor_payments.create'         => 'procurement.create',
+            'vendor_payments.edit'           => 'procurement.edit',
+            'vendor_payments.delete'         => 'procurement.delete',
 
             // Maternal & Child
             'maternity.view'               => 'maternity.view',
             'maternity.create'             => 'maternity.create',
             'maternity.edit'               => 'maternity.edit',
             'maternity.delete'             => 'maternity.delete',
+            'maternity.anc'                => 'maternity.anc',
+            'maternity.delivery'           => 'maternity.delivery',
+            'maternity.newborn'            => 'maternity.newborn',
             'maternity.partograph.view'    => 'maternity.view',
             'maternity.partograph.create'  => 'maternity.create',
             'maternity.partograph.edit'    => 'maternity.edit',
@@ -1048,11 +1190,34 @@ class ActionControlService
             'assets.categories'       => 'assets.view',
             'assets.maintenances'     => 'assets.edit',
 
+            // Insurance Management
+            'insurance.view'                   => 'insurance.view',
+            'insurance.claims.adjudicate'      => 'insurance.claims.adjudicate',
+            'insurance.claims.resolve_dispute' => 'insurance.claims.resolve_dispute',
+            'insurance.claims.remittance'      => 'insurance.claims.remittance',
+            'insurance.cards.view'             => 'insurance.cards.view',
+            'insurance.cards.create'           => 'insurance.cards.create',
+            'insurance.cards.edit'             => 'insurance.cards.edit',
+            'insurance.cards.delete'           => 'insurance.cards.delete',
+            'insurance.plans.view'             => 'insurance.plans.view',
+            'insurance.plans.create'           => 'insurance.plans.create',
+            'insurance.plans.edit'             => 'insurance.plans.edit',
+            'insurance.plans.delete'           => 'insurance.plans.delete',
+            'insurance.providers.view'         => 'insurance.providers.view',
+            'insurance.providers.create'       => 'insurance.providers.create',
+            'insurance.providers.edit'         => 'insurance.providers.edit',
+            'insurance.providers.delete'       => 'insurance.providers.delete',
+            'insurance.organizations.view'     => 'insurance.organizations.view',
+            'insurance.organizations.create'   => 'insurance.organizations.create',
+            'insurance.organizations.edit'     => 'insurance.organizations.edit',
+            'insurance.organizations.delete'   => 'insurance.organizations.delete',
+
             // Inventory & Warehouse Stock
             'inventory_items.view'           => 'erp.view',
             'inventory_items.create'         => 'erp.create',
             'inventory_items.edit'           => 'erp.edit',
             'inventory_items.delete'         => 'erp.delete',
+            'inventory_categories.manage'    => 'inventory.edit',
             'inventory_stock.adjust'         => 'erp.create',
             'inventory_requests.create'      => 'erp.create',
             'inventory_requests.approve'     => 'erp.approve',
@@ -1146,5 +1311,65 @@ class ActionControlService
     {
         $map = self::permissionMap();
         return $map[$actionKey] ?? null;
+    }
+
+    /**
+     * All 14 Patient Directory profile tab action-control keys.
+     *
+     * @return string[]
+     */
+    public static function patientTabKeys(): array
+    {
+        return [
+            'patients.tab_appointments',
+            'patients.tab_admissions',
+            'patients.tab_emergency',
+            'patients.tab_bills',
+            'patients.tab_prescriptions',
+            'patients.tab_pharmacy',
+            'patients.tab_labs',
+            'patients.tab_radiology',
+            'patients.tab_operations',
+            'patients.tab_referrals',
+            'patients.tab_ambulance',
+            'patients.tab_maternity',
+            'patients.tab_blood_requests',
+            'patients.tab_blood_issues',
+        ];
+    }
+
+    /**
+     * All Chart of Accounts action-control keys.
+     *
+     * @return string[]
+     */
+    public static function erpCoaKeys(): array
+    {
+        return [
+            'erp_coa.view',
+            'erp_coa.create',
+            'erp_coa.edit',
+            'erp_coa.delete',
+            'erp_coa.view_inactive',
+            'erp_coa.reactivate',
+        ];
+    }
+
+    /**
+     * True when a role's saved action_controls array predates Patient Profile Tabs configuration.
+     */
+    public static function isLegacyPatientTabsDefault(array $actionControls): bool
+    {
+        return empty(array_intersect($actionControls, self::patientTabKeys()))
+            && !in_array('patients.tabs_configured', $actionControls, true);
+    }
+
+    /**
+     * True when a role's saved action_controls array predates ERP COA action-control configuration.
+     */
+    public static function isLegacyErpCoaDefault(array $actionControls): bool
+    {
+        return empty(array_intersect($actionControls, self::erpCoaKeys()))
+            && !in_array('erp_coa.configured', $actionControls, true);
     }
 }

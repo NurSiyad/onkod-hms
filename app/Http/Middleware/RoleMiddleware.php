@@ -32,6 +32,8 @@ class RoleMiddleware
             'home',
             'beds.available', // AJAX endpoint for admission form – all authenticated staff need this
             'bills.check_consultation_fee', // AJAX endpoint for checking consultation fee status
+            'password.change',
+            'password.change.update',
         ];
         if (in_array($routeName, $whitelisted) || ($routeName && str_starts_with($routeName, 'profile.'))) {
             return $next($request);
@@ -85,6 +87,9 @@ class RoleMiddleware
                 'root_admin.roles.destroy'                          => 'ra.role_management.delete',
                 default                                             => 'ra.role_management.view',
             };
+        }
+        if ($routeName === 'root_admin.updateBrowserProtection') {
+            return null; // Genuinely Root Admin only (enforced by route role:root_admin fallback + controller)
         }
         if ($routeName === 'root_admin.settings') {
             return 'ra.system_settings.view';
@@ -206,6 +211,45 @@ class RoleMiddleware
         if ($routeName === 'subscriptions.my') {
             return null; // Handled directly in MySubscriptionController based on linked customer / permission
         }
+        if (str_starts_with($routeName, 'discounts.')) {
+            return match ($routeName) {
+                'discounts.requests.index'   => 'discounts.view_requests',
+                'discounts.requests.store'   => 'discounts.create_request',
+                'discounts.requests.approve' => 'discounts.approve_request',
+                'discounts.requests.reject'  => 'discounts.reject_request',
+                'discounts.requests.correct' => 'discounts.correct_approved',
+                'discounts.limits.index',
+                'discounts.limits.save',
+                'discounts.limits.update',
+                'discounts.limits.destroy'   => 'discount.manage_limits',
+                default                      => 'discounts.view_requests',
+            };
+        }
+        if (str_starts_with($routeName, 'insurance.')) {
+            return match ($routeName) {
+                'insurance.index', 'insurance.patient.show' => 'insurance.view',
+                'insurance.claims.adjudicate'               => 'insurance.claims.adjudicate',
+                'insurance.claims.resolve_dispute'          => 'insurance.claims.resolve_dispute',
+                'insurance.claims.remittance'               => 'insurance.claims.remittance',
+                'insurance.cards.index'                     => 'insurance.cards.view',
+                'insurance.cards.store'                     => 'insurance.cards.create',
+                'insurance.cards.update'                    => 'insurance.cards.edit',
+                'insurance.cards.destroy'                   => 'insurance.cards.delete',
+                'insurance.plans.index'                     => 'insurance.plans.view',
+                'insurance.plans.store'                     => 'insurance.plans.create',
+                'insurance.plans.update'                    => 'insurance.plans.edit',
+                'insurance.plans.destroy'                   => 'insurance.plans.delete',
+                'insurance.providers.index'                 => 'insurance.providers.view',
+                'insurance.providers.store'                 => 'insurance.providers.create',
+                'insurance.providers.update'                => 'insurance.providers.edit',
+                'insurance.providers.destroy'               => 'insurance.providers.delete',
+                'insurance.organizations.index'             => 'insurance.organizations.view',
+                'insurance.organizations.store'             => 'insurance.organizations.create',
+                'insurance.organizations.update'            => 'insurance.organizations.edit',
+                'insurance.organizations.destroy'           => 'insurance.organizations.delete',
+                default                                     => 'insurance.view',
+            };
+        }
         if (str_starts_with($routeName, 'subscriptions.')) {
             return match ($routeName) {
                 'subscriptions.plans.index', 'subscriptions.plans.create', 'subscriptions.plans.store',
@@ -221,12 +265,135 @@ class RoleMiddleware
                 'subscriptions.renew', 'subscriptions.renew.store'   => 'subscriptions.renew',
                 'subscriptions.suspend'                              => 'subscriptions.suspend',
                 'subscriptions.history'                              => 'subscriptions.customers.view',
+                'subscriptions.edit', 'subscriptions.update'         => 'subscriptions.edit',
+                'subscriptions.destroy'                              => 'subscriptions.delete',
 
                 'subscriptions.payments.create', 'subscriptions.payments.store' => 'subscriptions.payments.create',
+                'subscriptions.payments.edit', 'subscriptions.payments.update'  => 'subscriptions.payments.edit',
+                'subscriptions.payments.destroy'                                => 'subscriptions.payments.delete',
                 'subscriptions.payments.index', 'subscriptions.payments.show'   => 'subscriptions.payments.view',
 
                 default => 'subscriptions.customers.view',
             };
+        }
+
+        if (str_starts_with($routeName, 'erp.coa.')) {
+            return match ($routeName) {
+                'erp.coa.create', 'erp.coa.store'                      => 'erp.create',
+                'erp.coa.edit', 'erp.coa.update', 'erp.coa.reactivate' => 'erp.edit',
+                'erp.coa.destroy'                                      => 'erp.delete',
+                default                                                => 'erp.view',
+            };
+        }
+
+        if (str_starts_with($routeName, 'erp.')) {
+            $erpAction = explode('.', $routeName)[2] ?? 'index';
+            return match ($erpAction) {
+                'create', 'store'                   => 'erp.create',
+                'edit', 'update', 'toggle-period'   => 'erp.edit',
+                'destroy'                           => 'erp.delete',
+                default                             => 'erp.view',
+            };
+        }
+
+        // ── Patient Files ───────────────────────────────────────────────────
+        if (str_starts_with($routeName, 'patient_files.')) {
+            return 'patients.view';
+        }
+
+        // ── Lab Test Categories (sub-resource of Master Lab Tests) ──────────
+        if (str_starts_with($routeName, 'lab_test_categories.')) {
+            return match ($routeName) {
+                'lab_test_categories.store', 'lab_test_categories.storeAjax' => 'lab_tests.create',
+                'lab_test_categories.update', 'lab_test_categories.toggle'   => 'lab_tests.edit',
+                'lab_test_categories.destroy'                                => 'lab_tests.delete',
+                default                                                      => 'lab_tests.view',
+            };
+        }
+
+        // ── Lab Tests Components & Sections ─────────────────────────────────
+        if (str_starts_with($routeName, 'lab_tests.components.') || str_starts_with($routeName, 'lab_tests.sections.')) {
+            $subAction = explode('.', $routeName)[2] ?? 'index';
+            return match ($subAction) {
+                'store'                      => 'lab_tests.create',
+                'update', 'toggle', 'reorder'=> 'lab_tests.edit',
+                'destroy'                    => 'lab_tests.delete',
+                default                      => 'lab_tests.view',
+            };
+        }
+
+        // ── Payroll Payment Transactions ────────────────────────────────────
+        if (str_starts_with($routeName, 'payroll-payments.')) {
+            return match ($routeName) {
+                'payroll-payments.destroy' => 'payroll.delete',
+                default                    => 'payroll.edit',
+            };
+        }
+
+        // ── Nested Bill Payments & Account Transactions & Pharmacy Payments ─
+        if (str_starts_with($routeName, 'bills.payments.')) {
+            return match ($routeName) {
+                'bills.payments.destroy' => 'billing.delete',
+                default                  => 'billing.edit',
+            };
+        }
+        if (str_starts_with($routeName, 'accounts.transactions.')) {
+            return match ($routeName) {
+                'accounts.transactions.show'                    => 'accounts.view',
+                'accounts.transactions.destroy'                 => 'accounts.delete',
+                default                                         => 'accounts.edit',
+            };
+        }
+        if (str_starts_with($routeName, 'pharmacy_sales.payment.')) {
+            return match ($routeName) {
+                'pharmacy_sales.payment.destroy' => 'pharmacy_sales.delete',
+                default                          => 'pharmacy_sales.edit',
+            };
+        }
+
+        // ── Explicit multi-segment / custom-verb action routes ──────────────
+        $explicitRoutes = [
+            'accounts.processDeposit'            => 'accounts.create',
+            'accounts.processWithdraw'           => 'accounts.create',
+            'accounts.processTransfer'           => 'accounts.edit',
+            'lab_reports.storeResults'           => 'lab_reports.result',
+            'lab_reports.release'                => 'lab_reports.approve',
+            'lab_tests.toggle'                   => 'lab_tests.edit',
+            'radiology.storeResult'              => 'radiology.result',
+            'radiology.release'                  => 'radiology.approve',
+            'admissions.addNote'                 => 'admissions.edit',
+            'emergency.convertAdmission'         => 'emergency.edit',
+            'emergency.convertAppointment'       => 'emergency.edit',
+            'nursing.vitals.store'               => 'nursing.create',
+            'nursing.notes.store'                => 'nursing.create',
+            'referrals.accept'                   => 'referrals.edit',
+            'vendors.import'                     => 'procurement.create',
+            'vendors.update_opening_balance'     => 'procurement.edit',
+            'purchase-requisitions.submit'       => 'procurement.edit',
+            'purchase-requisitions.convert-to-po'=> 'procurement.create',
+            'medicines.import'                   => 'medicines.create',
+            'staff.import'                       => 'staff.create',
+            'patients.import'                    => 'patients.create',
+            'units.toggle'                       => 'units.edit',
+            'designations.toggleStatus'          => 'designations.edit',
+            'leave_types.toggle'                 => 'leave_types.edit',
+            'shifts.assignStaff'                 => 'shifts.edit',
+            'shifts.removeStaff'                 => 'shifts.edit',
+            'attendance.markBulk'                => 'hrm.create',
+            'attendance.import.index'            => 'attendance_import.view',
+            'attendance.import.preview'          => 'attendance_import.create',
+            'attendance.import.confirm'          => 'attendance_import.create',
+            'attendance_devices.toggleStatus'    => 'attendance_devices.edit',
+            'staff_device_mappings.toggleStatus' => 'staff_device_mappings.edit',
+            'assets.items.assign'                => 'assets.assign',
+            'assets.items.return'                => 'assets.assign',
+            'assets.items.depreciate'            => 'assets.edit',
+            'assets.items.dispose'               => 'assets.dispose',
+            'assets.items.dispose.form'          => 'assets.dispose',
+            'assets.maintenances.status'         => 'assets.maintenance',
+        ];
+        if (isset($explicitRoutes[$routeName])) {
+            return $explicitRoutes[$routeName];
         }
 
         // ── Pharmacy Returns ────────────────────────────────────────────────
@@ -282,13 +449,8 @@ class RoleMiddleware
             'bills'                 => 'billing',
             // Doctors -> staff
             'doctors'               => 'staff',
-            // HRM
-            'advances'              => 'hrm',
+            // HRM (each sub-module enforces its own dedicated permissions: advances.*, leaves.*, etc.)
             'attendance'            => 'hrm',
-            'leaves'                => 'hrm',
-            'leave_types'           => 'hrm',
-            'payroll'               => 'hrm',
-            'shifts'                => 'hrm',
             // Finance (generic — only reached if finance.bi.* etc. didn't match above)
             'finance'               => 'finance_reports',
             // Procurement

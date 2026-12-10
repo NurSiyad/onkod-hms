@@ -41,6 +41,16 @@
                                 <span class="text-muted small">Total Bill Amount:</span>
                                 <strong class="text-dark">${{ number_format($bill->total, 2) }}</strong>
                             </div>
+                            @if($bill->is_insured)
+                            <div class="d-flex justify-content-between mb-1">
+                                <span class="text-muted small">Patient Copay (Allocated Share):</span>
+                                <strong class="text-primary">${{ number_format($bill->patient_copay, 2) }}</strong>
+                            </div>
+                            <div class="d-flex justify-content-between mb-1">
+                                <span class="text-muted small">Insurer Share (Separate AR):</span>
+                                <strong class="text-muted">${{ number_format($bill->insurer_share, 2) }}</strong>
+                            </div>
+                            @endif
                             <div class="d-flex justify-content-between mb-1">
                                 <span class="text-muted small">Max Allowed for this Payment:</span>
                                 <strong class="text-danger">${{ number_format($maxAllowed, 2) }}</strong>

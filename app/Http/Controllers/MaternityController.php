@@ -26,10 +26,10 @@ class MaternityController extends Controller
         if (!$user) {
             abort(401);
         }
-        if ($user->isRootAdmin() || $user->isSuperAdmin() || $user->isAdmin()) {
+        if ($user->isRootAdmin()) {
             return;
         }
-        if ($user->hasPermission($permission) || $user->canShowAction($permission)) {
+        if ($user->hasPermission($permission)) {
             return;
         }
         abort(403, 'You do not have permission to perform this action.');

@@ -130,10 +130,16 @@ class PayrollPaymentController extends Controller
     {
         $payroll = $payment->payroll;
 
-        $payment->delete();
+        try {
+            DB::transaction(function () use ($payment, $payroll) {
+                $payment->delete();
 
-        // Re-sync payroll totals & accounting after deletion
-        PayrollController::reSyncPayrollPaymentState($payroll);
+                // Re-sync payroll totals & accounting after deletion
+                PayrollController::reSyncPayrollPaymentState($payroll);
+            });
+        } catch (\Exception $e) {
+            return back()->with('error', 'Failed to delete payroll payment transaction: ' . $e->getMessage());
+        }
 
         return redirect()->route('payroll.show', $payroll)
             ->with('success', 'Payment transaction safely deleted and accounting records reversed.');

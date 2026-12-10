@@ -50,7 +50,7 @@
                                 <optgroup label="{{ $category }}">
                                     @foreach($tests as $test)
                                         <option value="{{ $test->id }}" {{ in_array($test->id, old('lab_test_ids', $attachedTestIds)) ? 'selected' : '' }}>
-                                            {{ $test->name }} (${{ number_format($test->cost, 2) }})
+                                            {{ $test->name }} @if(auth()->user()->canViewLabPrices()) (${{ number_format($test->cost, 2) }}) @endif
                                         </option>
                                     @endforeach
                                 </optgroup>

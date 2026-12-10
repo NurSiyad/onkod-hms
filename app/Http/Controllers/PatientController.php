@@ -25,7 +25,7 @@ class PatientController extends Controller
     {
         $request->validate([
             'first_name' => 'required|string|max:255',
-            'last_name' => 'required|string|max:255',
+            'last_name' => 'nullable|string|max:255',
             'email' => 'nullable|email|unique:patients,email',
             'phone' => 'nullable|string|max:50|regex:/^[0-9+\-\s\(\)]+$/',
             'address' => 'nullable|string',
@@ -51,9 +51,14 @@ class PatientController extends Controller
             $dob = sprintf('%04d-%s-%s', $birthYear, $month, $day);
         }
 
+        $fullName = trim($request->first_name);
+        $lastNameVal = $request->filled('last_name') ? trim($request->last_name) : '';
+
         // Duplicate prevention: Check matching name + phone OR matching name + DOB
-        $dupQuery = Patient::where('first_name', trim($request->first_name))
-            ->where('last_name', trim($request->last_name));
+        $dupQuery = Patient::where(function($q) use ($fullName, $lastNameVal) {
+            $q->where('first_name', $fullName)
+              ->orWhereRaw("TRIM(CONCAT(first_name, ' ', COALESCE(last_name, ''))) = ?", [$fullName]);
+        });
         
         $dupExists = $dupQuery->where(function($q) use ($request, $dob) {
             $hasCondition = false;
@@ -86,8 +91,8 @@ class PatientController extends Controller
         }
 
         Patient::create([
-            'first_name' => $request->first_name,
-            'last_name' => $request->last_name,
+            'first_name' => $fullName,
+            'last_name' => $lastNameVal,
             'email' => $request->email,
             'phone' => $request->phone,
             'address' => $request->address,
@@ -102,23 +107,63 @@ class PatientController extends Controller
 
     public function show(Patient $patient)
     {
-        $appointments      = $patient->appointments()->with(['staff', 'department'])->latest()->get();
-        $admissions        = $patient->admissions()->with(['ward', 'bed', 'staff'])->latest()->get();
-        $emergencyCases    = $patient->emergencyCases()->with(['staff'])->latest()->get();
-        $bills             = \App\Models\Bill::where('patient_id', $patient->id)->latest()->get();
-        $prescriptions     = \App\Models\Prescription::where('patient_id', $patient->id)->with('staff')->latest()->get();
-        $pharmacySales     = \App\Models\PharmacySale::where('patient_id', $patient->id)->latest()->get();
-        $labReports        = \App\Models\LabReport::where('patient_id', $patient->id)->with(['bill', 'staff', 'labTest'])->latest()->get();
-        $radRequests       = \App\Models\RadiologyRequest::where('patient_id', $patient->id)->with(['bill'])->latest()->get();
-        $operations        = $patient->operations()->with(['surgeon'])->latest()->get();
-        $referrals         = $patient->referrals()->with(['referringStaff', 'receivingStaff'])->latest()->get();
-        $ambulanceRequests = \App\Models\AmbulanceRequest::where('patient_id', $patient->id)->latest()->get();
-        $maternities       = Maternity::where('patient_id', $patient->id)->with(['attendingDoctor', 'ancVisits', 'deliveries'])->latest()->get();
-        $bloodRequests     = BloodRequest::where('patient_id', $patient->id)->with(['doctor', 'department', 'issues'])->latest()->get();
-        $bloodIssues       = BloodIssue::where('patient_id', $patient->id)->with(['bloodRequest', 'issuedBy', 'bill'])->latest()->get();
+        $user = auth()->user();
+
+        $tabConfig = [
+            'appointments'   => ['action' => 'patients.tab_appointments',   'target_perm' => 'appointments.view'],
+            'admissions'     => ['action' => 'patients.tab_admissions',     'target_perm' => 'admissions.view'],
+            'emergency'      => ['action' => 'patients.tab_emergency',      'target_perm' => 'emergency.view'],
+            'bills'          => ['action' => 'patients.tab_bills',          'target_perm' => 'billing.view'],
+            'prescriptions'  => ['action' => 'patients.tab_prescriptions',  'target_perm' => 'prescriptions.view'],
+            'pharmacy'       => ['action' => 'patients.tab_pharmacy',       'target_perm' => 'pharmacy_sales.view'],
+            'labs'           => ['action' => 'patients.tab_labs',           'target_perm' => 'lab_reports.view'],
+            'radiology'      => ['action' => 'patients.tab_radiology',      'target_perm' => 'radiology.view'],
+            'operations'     => ['action' => 'patients.tab_operations',     'target_perm' => 'operations.view'],
+            'referrals'      => ['action' => 'patients.tab_referrals',      'target_perm' => 'referrals.view'],
+            'ambulance'      => ['action' => 'patients.tab_ambulance',      'target_perm' => 'ambulance.view'],
+            'maternity'      => ['action' => 'patients.tab_maternity',      'target_perm' => 'maternity.view'],
+            'blood_requests' => ['action' => 'patients.tab_blood_requests', 'target_perm' => 'blood_bank.view'],
+            'blood_issues'   => ['action' => 'patients.tab_blood_issues',   'target_perm' => 'blood_bank.view'],
+        ];
+
+        $visibleTabs = [];
+        $canOpenTabRecord = [];
+        foreach ($tabConfig as $tabKey => $cfg) {
+            $visibleTabs[$tabKey] = $user->isRootAdmin() || $user->canShowAction($cfg['action']);
+            $canOpenTabRecord[$tabKey] = $user->isRootAdmin() || $user->hasPermission($cfg['target_perm']);
+        }
+
+        $appointments      = $visibleTabs['appointments']   ? $patient->appointments()->with(['staff', 'department'])->latest()->get() : collect();
+        $admissions        = $visibleTabs['admissions']     ? $patient->admissions()->with(['ward', 'bed', 'staff'])->latest()->get() : collect();
+        $emergencyCases    = $visibleTabs['emergency']      ? $patient->emergencyCases()->with(['staff'])->latest()->get() : collect();
+        $bills             = $visibleTabs['bills']          ? \App\Models\Bill::where('patient_id', $patient->id)->latest()->get() : collect();
+        $prescriptions     = $visibleTabs['prescriptions']  ? \App\Models\Prescription::where('patient_id', $patient->id)->with('staff')->latest()->get() : collect();
+        $pharmacySales     = $visibleTabs['pharmacy']       ? \App\Models\PharmacySale::where('patient_id', $patient->id)->latest()->get() : collect();
+        $labReports        = $visibleTabs['labs']
+            ? \App\Models\LabReport::where('patient_id', $patient->id)
+                ->when($user->isLabTechnician(), fn($q) => $q->where('is_released', true))
+                ->with(['bill', 'staff', 'labTest'])->latest()->get()
+            : collect();
+        $applyRadiologyTechScope = !$user->isAdmin()
+            && !$user->isRootAdmin()
+            && ($user->isRadiologyTechnician()
+                || (!$user->isReceptionist() && !$user->isDoctor() && $user->hasPermission('radiology.assignable')));
+        $radRequests       = $visibleTabs['radiology']
+            ? \App\Models\RadiologyRequest::where('patient_id', $patient->id)
+                ->when($applyRadiologyTechScope, fn($q) => $q->visibleToTechnician($user))
+                ->with(['bill'])->latest()->get()
+            : collect();
+        $operations        = $visibleTabs['operations']     ? $patient->operations()->with(['surgeon'])->latest()->get() : collect();
+        $referrals         = $visibleTabs['referrals']      ? $patient->referrals()->with(['referringStaff', 'receivingStaff'])->latest()->get() : collect();
+        $ambulanceRequests = $visibleTabs['ambulance']      ? \App\Models\AmbulanceRequest::where('patient_id', $patient->id)->latest()->get() : collect();
+        $maternities       = $visibleTabs['maternity']      ? Maternity::where('patient_id', $patient->id)->with(['attendingDoctor', 'ancVisits', 'deliveries'])->latest()->get() : collect();
+        $bloodRequests     = $visibleTabs['blood_requests'] ? BloodRequest::where('patient_id', $patient->id)->with(['doctor', 'department', 'issues'])->latest()->get() : collect();
+        $bloodIssues       = $visibleTabs['blood_issues']   ? BloodIssue::where('patient_id', $patient->id)->with(['bloodRequest', 'issuedBy', 'bill'])->latest()->get() : collect();
 
         return view('patients.show', compact(
             'patient',
+            'visibleTabs',
+            'canOpenTabRecord',
             'appointments',
             'admissions',
             'emergencyCases',
@@ -145,7 +190,7 @@ class PatientController extends Controller
     {
         $request->validate([
             'first_name' => 'required|string|max:255',
-            'last_name' => 'required|string|max:255',
+            'last_name' => 'nullable|string|max:255',
             'email' => 'nullable|email|unique:patients,email,' . $patient->id,
             'phone' => 'nullable|string|max:50|regex:/^[0-9+\-\s\(\)]+$/',
             'address' => 'nullable|string',
@@ -154,10 +199,15 @@ class PatientController extends Controller
             'blood_group' => 'nullable|string',
         ]);
 
+        $fullName = trim($request->first_name);
+        $lastNameVal = $request->filled('last_name') ? trim($request->last_name) : '';
+
         // Duplicate prevention: Check matching name + phone OR matching name + DOB (excluding self)
         $dupQuery = Patient::where('id', '!=', $patient->id)
-            ->where('first_name', trim($request->first_name))
-            ->where('last_name', trim($request->last_name));
+            ->where(function($q) use ($fullName, $lastNameVal) {
+                $q->where('first_name', $fullName)
+                  ->orWhereRaw("TRIM(CONCAT(first_name, ' ', COALESCE(last_name, ''))) = ?", [$fullName]);
+            });
         
         $dupExists = $dupQuery->where(function($q) use ($request) {
             $hasCondition = false;
@@ -189,8 +239,8 @@ class PatientController extends Controller
         }
 
         $patient->update([
-            'first_name' => $request->first_name,
-            'last_name' => $request->last_name,
+            'first_name' => $fullName,
+            'last_name' => $lastNameVal,
             'email' => $request->email,
             'phone' => $request->phone,
             'address' => $request->address,

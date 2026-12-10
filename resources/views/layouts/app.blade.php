@@ -1573,9 +1573,9 @@
                             @endif
 
                             {{-- ═══════════════════ FINANCE (NEW) ═══════════════════ --}}
-                            @if(auth()->user()->canShowMenu('billing') || auth()->user()->canShowMenu('audit_logs') || auth()->user()->canShowMenu('accounts') || auth()->user()->canShowMenu('expenses'))
+                            @if(auth()->user()->canShowMenu('billing') || auth()->user()->canShowMenu('discount_requests') || auth()->user()->canShowMenu('discount_limits') || auth()->user()->canShowMenu('audit_logs') || auth()->user()->canShowMenu('accounts') || auth()->user()->canShowMenu('expenses'))
                             @php
-                                $isFinanceGroupActive = request()->is('bills*', 'financial-logs*', 'accounts*', 'expenses*');
+                                $isFinanceGroupActive = request()->is('bills*', 'financial-logs*', 'accounts*', 'expenses*', 'discounts*');
                             @endphp
                             <div class="sidebar-group">
                                 <div class="sidebar-group-header d-flex justify-content-between align-items-center px-3 text-dark"
@@ -1599,6 +1599,20 @@
                                             </a>
                                         </li>
                                         @endif
+                                        @if(auth()->user()->canShowMenu('discount_requests'))
+                                        <li class="nav-item">
+                                            <a class="nav-link {{ request()->is('discounts/requests*') ? 'active text-danger fw-bold' : 'text-dark' }}" href="{{ route('discounts.requests.index') }}">
+                                                <i class="fa-solid fa-tags me-2 text-danger"></i> Discount Approvals
+                                            </a>
+                                        </li>
+                                        @endif
+                                        @if(auth()->user()->canShowMenu('discount_limits'))
+                                        <li class="nav-item">
+                                            <a class="nav-link {{ request()->is('discounts/limits*') ? 'active text-danger fw-bold' : 'text-dark' }}" href="{{ route('discounts.limits.index') }}">
+                                                <i class="fa-solid fa-sliders me-2 text-danger"></i> Discount Limits
+                                            </a>
+                                        </li>
+                                        @endif
                                         @if(auth()->user()->canShowMenu('audit_logs'))
                                         <li class="nav-item">
                                             <a class="nav-link {{ request()->is('financial-logs*') ? 'active text-danger fw-bold' : 'text-dark' }}" href="{{ route('accounts.logs') }}">
@@ -1617,6 +1631,66 @@
                                         <li class="nav-item">
                                             <a class="nav-link {{ request()->is('expenses*') ? 'active text-danger fw-bold' : 'text-dark' }}" href="{{ route('expenses.index') }}">
                                                 <i class="fa-solid fa-receipt me-2 text-danger"></i> Expense
+                                            </a>
+                                        </li>
+                                        @endif
+                                    </ul>
+                                </div>
+                            </div>
+                            @endif
+
+                            {{-- ═══════════════════ INSURANCE MANAGEMENT ═══════════════════ --}}
+                            @if(auth()->user()->canShowMenu('insurance_dashboard') || auth()->user()->canShowMenu('insurance_cards') || auth()->user()->canShowMenu('insurance_plans') || auth()->user()->canShowMenu('insurance_providers') || auth()->user()->canShowMenu('insurance_organizations'))
+                            @php
+                                $isInsuranceGroupActive = request()->is('insurance*');
+                            @endphp
+                            <div class="sidebar-group">
+                                <div class="sidebar-group-header d-flex justify-content-between align-items-center px-3 text-dark"
+                                    data-bs-toggle="collapse"
+                                    data-bs-target="#sidebar-group-insurance"
+                                    aria-expanded="{{ $isInsuranceGroupActive ? 'true' : 'false' }}"
+                                    aria-controls="sidebar-group-insurance"
+                                    role="button"
+                                    tabindex="0">
+                                    <span class="d-flex align-items-center">
+                                        <i class="fa-solid fa-shield-halved me-2 text-danger"></i> Insurance Management
+                                    </span>
+                                    <i class="fa-solid fa-chevron-right sidebar-chevron"></i>
+                                </div>
+                                <div class="collapse sidebar-group-collapse {{ $isInsuranceGroupActive ? 'show' : '' }}" id="sidebar-group-insurance" data-group-id="insurance">
+                                    <ul class="nav flex-column mb-2">
+                                        @if(auth()->user()->canShowMenu('insurance_dashboard'))
+                                        <li class="nav-item">
+                                            <a class="nav-link {{ request()->is('insurance') ? 'active text-danger fw-bold' : 'text-dark' }}" href="{{ route('insurance.index') }}">
+                                                <i class="fa-solid fa-chart-pie me-2 text-danger"></i> Insurance Dashboard
+                                            </a>
+                                        </li>
+                                        @endif
+                                        @if(auth()->user()->canShowMenu('insurance_cards'))
+                                        <li class="nav-item">
+                                            <a class="nav-link {{ request()->is('insurance/cards*') ? 'active text-danger fw-bold' : 'text-dark' }}" href="{{ route('insurance.cards.index') }}">
+                                                <i class="fa-solid fa-id-card me-2 text-danger"></i> Patient Insurance Cards
+                                            </a>
+                                        </li>
+                                        @endif
+                                        @if(auth()->user()->canShowMenu('insurance_plans'))
+                                        <li class="nav-item">
+                                            <a class="nav-link {{ request()->is('insurance/plans*') ? 'active text-danger fw-bold' : 'text-dark' }}" href="{{ route('insurance.plans.index') }}">
+                                                <i class="fa-solid fa-file-contract me-2 text-danger"></i> Insurance Plans
+                                            </a>
+                                        </li>
+                                        @endif
+                                        @if(auth()->user()->canShowMenu('insurance_providers'))
+                                        <li class="nav-item">
+                                            <a class="nav-link {{ request()->is('insurance/providers*') ? 'active text-danger fw-bold' : 'text-dark' }}" href="{{ route('insurance.providers.index') }}">
+                                                <i class="fa-solid fa-building-shield me-2 text-danger"></i> Providers
+                                            </a>
+                                        </li>
+                                        @endif
+                                        @if(auth()->user()->canShowMenu('insurance_organizations'))
+                                        <li class="nav-item">
+                                            <a class="nav-link {{ request()->is('insurance/organizations*') ? 'active text-danger fw-bold' : 'text-dark' }}" href="{{ route('insurance.organizations.index') }}">
+                                                <i class="fa-solid fa-sitemap me-2 text-danger"></i> Organizations
                                             </a>
                                         </li>
                                         @endif
@@ -2719,7 +2793,7 @@
                                 $isSubActive = request()->is('subscriptions*') || request()->is('my-subscription*');
                             @endphp
                             <div class="sidebar-group">
-                                <div class="sidebar-group-header d-flex justify-content-between align-items-center px-3"
+                                <div class="sidebar-group-header d-flex justify-content-between align-items-center px-3 text-dark"
                                     data-bs-toggle="collapse"
                                     data-bs-target="#sidebar-group-subscriptions"
                                     aria-expanded="{{ $isSubActive ? 'true' : 'false' }}"
@@ -4004,6 +4078,7 @@
         ping();
     })();
     </script>
+    @include('layouts.partials.browser_protection')
     @endauth
 </body>
 </html>

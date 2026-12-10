@@ -20,11 +20,28 @@
     </div>
     @endif
 
+    @php
+        $isProtectedApptBill = !empty($isProtectedAppointmentDiscountBill);
+        $isPendingDiscount = !empty($hasPendingDiscount);
+        $isPatientLocked = $isProtectedApptBill;
+        $isDiscountLocked = $isProtectedApptBill;
+        $lockedCardFeeVal = $isProtectedApptBill ? (float)($lockedCardFeeAmount ?? 0) : 0.0;
+        $displayedDiscountVal = ($isProtectedApptBill && $isPendingDiscount && !empty($pendingDiscountRequest))
+            ? (float)$pendingDiscountRequest->discount_amount
+            : (float)$bill->discount;
+    @endphp
+
     <div class="card shadow-sm border-0 rounded-3">
         <div class="card-body p-4">
-            <form action="{{ route('bills.update', $bill) }}" method="POST" id="billForm">
+            <form action="{{ route('bills.update', $bill) }}" method="POST" id="billForm"
+                  data-discount-limit="{{ $userDiscountLimitPercent ?? 'null' }}"
+                  data-has-approved-discount="{{ !empty($hasApprovedDiscount) ? '1' : '0' }}"
+                  data-discount-locked="{{ $isDiscountLocked ? '1' : '0' }}"
+                  data-protected-appt-bill="{{ $isProtectedApptBill ? '1' : '0' }}"
+                  data-locked-card-fee="{{ number_format($lockedCardFeeVal, 2, '.', '') }}">
                 @csrf
                 @method('PUT')
+                <input type="hidden" name="confirm_discount_approval" id="bill_confirm_discount_approval" value="0">
                 <div class="row g-4">
                     <div class="col-md-3">
                         <label class="form-label fw-bold">Serial Number</label>
@@ -35,10 +52,20 @@
                         @error('serial_number')<div class="invalid-feedback">{{ $message }}</div>@enderror
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label fw-bold">Patient <span class="text-danger">*</span></label>
-                        <select name="patient_id" class="form-select select2 @error('patient_id') is-invalid @enderror" required>
+                        <label class="form-label fw-bold">
+                            Patient <span class="text-danger">*</span>
+                            @if($isPatientLocked)
+                                <span class="badge bg-secondary text-white ms-1" style="font-size:0.65rem;">
+                                    {{ !empty($hasApprovedDiscount) ? 'Locked (Approved Discount)' : 'Locked (Appointment Bill)' }}
+                                </span>
+                            @endif
+                        </label>
+                        @if($isPatientLocked)
+                            <input type="hidden" name="patient_id" value="{{ $bill->patient_id }}">
+                        @endif
+                        <select name="patient_id" class="form-select select2 @error('patient_id') is-invalid @enderror {{ $isPatientLocked ? 'bg-light text-muted' : '' }}" {{ $isPatientLocked ? 'disabled' : 'required' }}>
                             @foreach($patients as $patient)
-                                <option value="{{ $patient->id }}" {{ old('patient_id', $bill->patient_id) == $patient->id ? 'selected' : '' }}>
+                                <option value="{{ $patient->id }}" {{ ($isPatientLocked ? $bill->patient_id : old('patient_id', $bill->patient_id)) == $patient->id ? 'selected' : '' }}>
                                     {{ $patient->first_name }} {{ $patient->last_name }} (ID: PT-{{ str_pad($patient->id, 5, '0', STR_PAD_LEFT) }})
                                 </option>
                             @endforeach
@@ -49,11 +76,16 @@
                         <label class="form-label fw-bold">Linked Appointment <span class="text-muted">(Optional)</span></label>
                         <select name="appointment_id" id="appointment_id" class="form-select select2">
                             <option value="">None</option>
-                            @foreach($appointments as $apt)
-                                <option value="{{ $apt->id }}" data-patient-id="{{ $apt->patient_id }}" {{ old('appointment_id', $bill->appointment_id) == $apt->id ? 'selected' : '' }}>
-                                    APT-{{ $apt->id }} — {{ $apt->patient->first_name }} {{ $apt->patient->last_name }} on {{ \Carbon\Carbon::parse($apt->appointment_date)->format('M d, Y') }}
+                            {{-- D1 Fix: Pre-seed only the bill's own linked appointment; all other options
+                                 are loaded client-side via AJAX (bills.patient_appointments) on patient select.
+                                 No cross-patient appointment data is rendered in the HTML. --}}
+                            @if($linkedAppointment)
+                                <option value="{{ $linkedAppointment->id }}"
+                                        data-patient-id="{{ $linkedAppointment->patient_id }}"
+                                        {{ old('appointment_id', $bill->appointment_id) == $linkedAppointment->id ? 'selected' : '' }}>
+                                    APT-{{ $linkedAppointment->id }} — {{ \Carbon\Carbon::parse($linkedAppointment->appointment_date)->format('M d, Y') }} ({{ ucfirst($linkedAppointment->status) }})
                                 </option>
-                            @endforeach
+                            @endif
                         </select>
                     </div>
                     <div class="col-md-3">
@@ -66,6 +98,71 @@
                                 </option>
                             @endforeach
                         </select>
+                    </div>
+
+                    <!-- Patient Insurance Card Selector (FIX 4) -->
+                    <div class="col-md-12">
+                        <div class="card border border-primary border-opacity-25 rounded-3 bg-light shadow-sm">
+                            <div class="card-body p-3">
+                                <div class="row align-items-center g-3">
+                                    <div class="col-md-6">
+                                        <label class="form-label fw-bold text-dark mb-1">
+                                            <i class="fa-solid fa-shield-halved text-primary me-1"></i> Patient Insurance Card / Policy
+                                        </label>
+                                        <select name="patient_insurance_id" id="patient_insurance_id" class="form-select @error('patient_insurance_id') is-invalid @enderror">
+                                            <option value="" data-patient-id="">Self-Pay (Uninsured)</option>
+                                            @if(isset($patientInsurances))
+                                                @foreach($patientInsurances as $pi)
+                                                    <option value="{{ $pi->id }}"
+                                                            data-patient-id="{{ $pi->patient_id }}"
+                                                            data-provider="{{ $pi->provider ? $pi->provider->name : 'Insurance' }}"
+                                                            data-plan="{{ $pi->plan ? $pi->plan->plan_name : 'Policy' }}"
+                                                            data-coverage-type="{{ $pi->plan ? $pi->plan->coverage_type : 'partial' }}"
+                                                            data-coverage-percent="{{ $pi->plan ? $pi->plan->default_coverage_percent : 80 }}"
+                                                            data-copay-amount="{{ $pi->plan ? $pi->plan->default_copay_amount : 0 }}"
+                                                            data-remaining-benefit="{{ $pi->remainingBenefit() }}"
+                                                            {{ old('patient_insurance_id', $bill->patient_insurance_id) == $pi->id ? 'selected' : '' }}>
+                                                        {{ $pi->provider ? $pi->provider->name : 'Insurance' }} — {{ $pi->plan ? $pi->plan->plan_name : 'Policy' }} (Card/Policy: {{ $pi->policy_number }})
+                                                    </option>
+                                                @endforeach
+                                            @endif
+                                        </select>
+                                        @error('patient_insurance_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                        <small class="text-muted d-block mt-1">
+                                            @if($bill->is_insured)
+                                                <span class="text-primary fw-semibold"><i class="fa-solid fa-circle-check text-success me-1"></i> Currently Insured</span> (Insurer Share: ${{ number_format($bill->insurer_share, 2) }} | Patient Copay: ${{ number_format($bill->patient_copay, 2) }})
+                                            @else
+                                                This bill is currently recorded as Self-Pay (Uninsured).
+                                            @endif
+                                        </small>
+                                    </div>
+                                    <div class="col-md-6">
+                                        @if($bill->is_insured)
+                                            <div class="p-3 bg-white border border-primary border-opacity-25 rounded-3 shadow-sm">
+                                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                                    <span class="small fw-semibold text-muted">Patient Copay (Allocated Share):</span>
+                                                    <span class="fw-bold text-dark fs-6">${{ number_format($bill->patient_copay, 2) }}</span>
+                                                </div>
+                                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                                    <span class="small fw-semibold text-muted">Patient Paid / Remaining:</span>
+                                                    <span class="fw-bold {{ $bill->patient_balance > 0 ? 'text-danger' : 'text-success' }}">
+                                                        ${{ number_format($bill->paid_amount, 2) }} paid / ${{ number_format($bill->patient_balance, 2) }} due
+                                                    </span>
+                                                </div>
+                                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                                    <span class="small fw-semibold text-muted">Insurer Share:</span>
+                                                    <span class="fw-bold text-primary fs-6">${{ number_format($bill->insurer_share, 2) }}</span>
+                                                </div>
+                                                <div class="d-flex justify-content-between align-items-center">
+                                                    <span class="small fw-semibold text-muted">Insurer Outstanding AR:</span>
+                                                    <span class="fw-bold {{ $bill->insurer_balance > 0 ? 'text-primary' : 'text-success' }}">${{ number_format($bill->insurer_balance, 2) }}</span>
+                                                </div>
+                                            </div>
+                                        @endif
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- Billable Services Checklist (Organized by Department / Service Category) -->
@@ -92,15 +189,38 @@
 
                     <div class="col-md-3">
                         <label class="form-label fw-bold">Charges / Amount ($) <span class="text-danger">*</span></label>
-                        <input type="number" step="0.01" name="amount" id="amount" class="form-control @error('amount') is-invalid @enderror" value="{{ old('amount', $bill->amount) }}" required oninput="calcTotal()">
+                        <input type="number" step="0.01" min="{{ $lockedCardFeeVal > 0 ? number_format($lockedCardFeeVal, 2, '.', '') : '0' }}" name="amount" id="amount" class="form-control @error('amount') is-invalid @enderror" value="{{ old('amount', $bill->amount) }}" required oninput="calcTotal()">
+                        @if($lockedCardFeeVal > 0)
+                            <div class="form-text small text-muted">
+                                <i class="fa-solid fa-lock me-1"></i>Includes locked Card Fee: <strong>${{ number_format($lockedCardFeeVal, 2) }}</strong>
+                            </div>
+                        @endif
                         @error('amount')<div class="invalid-feedback">{{ $message }}</div>@enderror
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label fw-bold">Discount ($)</label>
-                        <input type="number" step="0.01" name="discount" id="discount" class="form-control" value="{{ old('discount', $bill->discount) }}" oninput="calcTotal()">
+                        <label class="form-label fw-bold">
+                            Discount ($)
+                            @if($isDiscountLocked)
+                                @if(!empty($hasApprovedDiscount))
+                                    <span class="badge bg-secondary text-white ms-1" style="font-size:0.65rem;">Locked (Approved Discount)</span>
+                                @elseif($isPendingDiscount)
+                                    <span class="badge bg-warning text-dark ms-1" style="font-size:0.65rem;">Locked (Pending Approval)</span>
+                                @else
+                                    <span class="badge bg-secondary text-white ms-1" style="font-size:0.65rem;">Locked (Appointment Bill)</span>
+                                @endif
+                            @endif
+                        </label>
+                        <input type="number" step="0.01" name="discount" id="discount"
+                               class="form-control @error('discount') is-invalid @enderror {{ $isDiscountLocked ? 'bg-light text-muted' : '' }}"
+                               value="{{ $isDiscountLocked ? number_format($displayedDiscountVal, 2, '.', '') : old('discount', $bill->discount) }}"
+                               @if($isDiscountLocked) readonly tabindex="-1" @else oninput="calcTotal()" @endif>
+                        @error('discount')<div class="invalid-feedback">{{ $message }}</div>@enderror
                     </div>
                     @php
-                        $savedDiscountAccId = null;
+                        $savedDiscountAccId = $bill->discount_account_id ? (int)$bill->discount_account_id : null;
+                        if (!$savedDiscountAccId && !empty($pendingDiscountRequest?->discount_account_id)) {
+                            $savedDiscountAccId = (int)$pendingDiscountRequest->discount_account_id;
+                        }
                         if ($bill->notes) {
                             $decodedNotes = json_decode($bill->notes, true);
                             if (is_array($decodedNotes) && !empty($decodedNotes['discount_account_id'])) {
@@ -108,7 +228,7 @@
                             }
                         }
                     @endphp
-                    <div class="col-md-3" id="discount_account_group" style="{{ $bill->discount > 0 ? '' : 'display: none;' }}">
+                    <div class="col-md-3" id="discount_account_group" style="{{ $displayedDiscountVal > 0 ? '' : 'display: none;' }}">
                         <label class="form-label fw-bold" id="discount_account_label">Discount Expense Account <span class="text-danger">*</span></label>
                         <select name="discount_account_id" id="discount_account_id" class="form-select select2 @error('discount_account_id') is-invalid @enderror">
                             <option value="">Select Expense Account...</option>
@@ -433,14 +553,20 @@ $(document).ready(function() {
             return;
         }
 
+        const reqData = {
+            patient_id: patientId,
+            bill_id: currentBillId
+        };
+        if (appointmentId) {
+            reqData.appointment_id = appointmentId;
+        } else {
+            reqData.scope = 'all';
+        }
+
         $.ajax({
             url: "{{ route('bills.appointment_services') }}",
             type: 'GET',
-            data: {
-                patient_id: patientId,
-                appointment_id: appointmentId,
-                bill_id: currentBillId
-            },
+            data: reqData,
             success: function(response) {
                 if (response.success && response.services && response.services.length > 0) {
                     loadedServices = response.services;
@@ -495,17 +621,26 @@ $(document).ready(function() {
                             items.forEach(item => {
                                 const svc = item.svc;
                                 const index = item.index;
-                                const isChecked = (svc.default_checked && svc.status_note && svc.status_note.includes('Included in this Bill')) ? 'checked' : '';
-                                const statusBadge = svc.is_paid ? 'bg-success' : (svc.is_billed ? 'bg-secondary' : 'bg-warning text-dark');
-                                const rowClass = (svc.is_paid || svc.is_billed) ? 'table-light opacity-75' : '';
+                                const isProtectedApptBill = $('#billForm').attr('data-protected-appt-bill') === '1';
+                                const lockedCardFee = parseFloat($('#billForm').attr('data-locked-card-fee') || '0') || 0;
+                                const billAptId = {{ $bill->appointment_id ? (int)$bill->appointment_id : 'null' }};
+                                const isProtectedConsult = isProtectedApptBill && lockedCardFee > 0 && svc.type === 'consultation' && (!billAptId || svc.appointment_id == billAptId);
+                                const isChecked = (isProtectedConsult || (svc.default_checked && svc.status_note && svc.status_note.includes('Included in this Bill'))) ? 'checked' : '';
+                                const isLockedRow = isProtectedConsult || svc.is_paid || svc.is_billed;
+                                const statusBadge = isProtectedConsult ? 'bg-secondary' : (svc.is_paid ? 'bg-success' : (svc.is_billed ? 'bg-secondary' : 'bg-warning text-dark'));
+                                const rowClass = isLockedRow ? 'table-light opacity-75' : '';
 
                                 sectionsHtml += `
                                             <tr class="${rowClass}">
                                                 <td class="text-center">
-                                                    <input type="checkbox" class="form-check-input service-checkbox" data-index="${index}" data-cost="${svc.cost}" ${isChecked} ${svc.is_paid || svc.is_billed ? 'disabled' : ''}>
+                                                    <input type="checkbox" class="form-check-input service-checkbox" data-index="${index}" data-cost="${svc.cost}" ${isChecked} ${isLockedRow ? 'disabled' : ''}>
                                                 </td>
-                                                <td class="fw-semibold text-dark">${svc.name}</td>
-                                                <td><span class="badge ${statusBadge}">${svc.status_note || 'Available'}</span></td>
+                                                <td class="fw-semibold text-dark">
+                                                    ${svc.name}
+                                                    ${svc.appointment_id ? '<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-2"><i class="fa-regular fa-calendar-check me-1"></i>' + (svc.appointment_label || ('APT-' + svc.appointment_id)) + '</span>' : '<span class="badge bg-light text-muted border ms-2">Direct / Walk-in</span>'}
+                                                    ${isProtectedConsult ? '<span class="badge bg-secondary ms-1">Card Fee Locked</span>' : ''}
+                                                </td>
+                                                <td><span class="badge ${statusBadge}">${isProtectedConsult ? 'Card Fee Locked' : (svc.status_note || 'Available')}</span></td>
                                                 <td class="text-end pe-3" style="width: 140px;">
                                                     <div class="input-group input-group-sm justify-content-end">
                                                         <span class="input-group-text py-0 px-1 bg-light text-muted fw-semibold">$</span>
@@ -514,7 +649,7 @@ $(document).ready(function() {
                                                                style="max-width: 90px;"
                                                                data-index="${index}"
                                                                value="${parseFloat(svc.cost || 0).toFixed(2)}"
-                                                               ${svc.is_paid || svc.is_billed ? 'disabled' : ''}>
+                                                               ${isLockedRow ? 'disabled' : ''}>
                                                     </div>
                                                 </td>
                                             </tr>`;
@@ -577,7 +712,8 @@ $(document).ready(function() {
                     id: svc.id,
                     lab_test_id: svc.lab_test_id || null,
                     name: svc.name,
-                    amount: cost
+                    amount: cost,
+                    appointment_id: svc.appointment_id || null
                 });
 
                 if (svc.type === 'consultation') {
@@ -593,11 +729,6 @@ $(document).ready(function() {
 
         for (const [lrId, lrCost] of Object.entries(labReportCosts)) {
             hiddenInputs += `<input type="hidden" name="lab_reports[${lrId}][cost]" value="${lrCost.toFixed(2)}">`;
-        }
-
-        // If a consultation service was checked and appointment_id is not already set, auto-link it
-        if (selectedApptId && !$('#appointment_id').val()) {
-            $('#appointment_id').val(selectedApptId).trigger('change.select2');
         }
 
         if (selectedItems.length > 0) {
@@ -625,39 +756,56 @@ $(document).ready(function() {
         recalculateFromServices();
     });
 
-    // Filter appointments select based on the chosen patient
-    function filterAppointments(isLoad = false) {
+    // D1 Fix: Load appointments for the selected patient via AJAX (no cross-patient data pre-rendered).
+    let previousPatientAppointmentsReq = null;
+
+    function filterAppointments(isLoad = false, preselectAptId = null) {
         const patientId = $('select[name="patient_id"]').val();
         const aptSelect = $('select[name="appointment_id"]');
-        const currentAptVal = aptSelect.val();
-        let validAptSelected = false;
 
-        aptSelect.find('option').each(function() {
-            const opt = $(this);
-            const optPatientId = opt.data('patient-id');
+        // Clear existing options (keep only the blank "None" placeholder).
+        aptSelect.find('option:not([value=""])').remove();
+        aptSelect.val('').trigger('change.select2');
 
-            if (!opt.val()) {
-                opt.prop('disabled', false);
-                return;
+        if (!patientId) {
+            if (!isLoad) {
+                loadAppointmentServices(false);
             }
+            return;
+        }
 
-            if (!patientId || optPatientId == patientId) {
-                opt.prop('disabled', false);
-                if (opt.val() == currentAptVal) {
-                    validAptSelected = true;
+        if (previousPatientAppointmentsReq) {
+            previousPatientAppointmentsReq.abort();
+            previousPatientAppointmentsReq = null;
+        }
+
+        previousPatientAppointmentsReq = $.ajax({
+            url: '{{ route("bills.patient_appointments") }}',
+            data: { patient_id: patientId },
+            success: function(appointments) {
+                appointments.forEach(function(apt) {
+                    const opt = $('<option>')
+                        .val(apt.id)
+                        .attr('data-patient-id', apt.patient_id)
+                        .text(apt.label);
+                    aptSelect.append(opt);
+                });
+
+                if (preselectAptId) {
+                    aptSelect.val(preselectAptId).trigger('change.select2');
+                } else if (!isLoad) {
+                    aptSelect.trigger('change.select2');
                 }
-            } else {
-                opt.prop('disabled', true);
+            },
+            error: function(xhr) {
+                if (xhr.statusText !== 'abort') {
+                    console.warn('Could not load appointments for patient:', xhr);
+                }
+            },
+            complete: function() {
+                previousPatientAppointmentsReq = null;
             }
         });
-
-        if (!validAptSelected && currentAptVal !== '') {
-            aptSelect.val('').trigger('change.select2');
-        } else {
-            if (!isLoad) {
-                aptSelect.trigger('change.select2');
-            }
-        }
     }
 
     // Listeners
@@ -667,6 +815,7 @@ $(document).ready(function() {
     });
 
     $('select[name="appointment_id"]').on('change', function() {
+        @if(!$isPatientLocked)
         const selectedOption = $(this).find('option:selected');
         const aptPatientId = selectedOption.data('patient-id');
         if (aptPatientId) {
@@ -675,13 +824,79 @@ $(document).ready(function() {
                 $('select[name="patient_id"]').val(aptPatientId).trigger('change.select2');
             }
         }
+        @endif
         loadAppointmentServices(false);
     });
 
     // Run filter and load on initial page load
     if ($('select[name="patient_id"]').val()) {
-        filterAppointments(true);
+        const initialAptId = {{ $bill->appointment_id ? $bill->appointment_id : 'null' }};
+        filterAppointments(true, initialAptId);
         loadAppointmentServices(true);
+    }
+
+    // Over-limit discount approval confirmation interceptor
+    const billFormEl = document.getElementById('billForm');
+    if (billFormEl) {
+        billFormEl.addEventListener('submit', function (e) {
+            if (e.defaultPrevented) {
+                return;
+            }
+            if (billFormEl.getAttribute('data-discount-locked') === '1') {
+                return;
+            }
+            const confirmInput = document.getElementById('bill_confirm_discount_approval');
+            if (confirmInput && confirmInput.value === '1') {
+                return;
+            }
+
+            const limitRaw = billFormEl.getAttribute('data-discount-limit');
+            if (limitRaw === null || limitRaw === '' || limitRaw === 'null') {
+                return;
+            }
+
+            const limitPct = parseFloat(limitRaw);
+            if (isNaN(limitPct)) {
+                return;
+            }
+
+            const amountEl = billFormEl.querySelector('[name="amount"]');
+            const discountEl = billFormEl.querySelector('[name="discount"]');
+            const amountVal = parseFloat(amountEl ? amountEl.value : 0) || 0;
+            const discountVal = parseFloat(discountEl ? discountEl.value : 0) || 0;
+            const discountPct = amountVal > 0 && discountVal > 0
+                ? Math.round(((discountVal / amountVal) * 100) * 100) / 100
+                : 0;
+
+            if (discountVal > 0 && discountPct > limitPct) {
+                e.preventDefault();
+                const msgText = `Your requested discount of ${discountPct.toFixed(2)}% exceeds your approval limit (${limitPct.toFixed(2)}%). Submitting will send this discount for supervisor approval.`;
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Discount Requires Approval',
+                        text: msgText,
+                        showCancelButton: true,
+                        confirmButtonText: 'Submit for Approval',
+                        cancelButtonText: 'Cancel',
+                        confirmButtonColor: '#d97706',
+                        cancelButtonColor: '#6c757d',
+                    }).then((result) => {
+                        if (result.isConfirmed) {
+                            if (confirmInput) {
+                                confirmInput.value = '1';
+                            }
+                            billFormEl.submit();
+                        }
+                    });
+                } else if (window.confirm(msgText)) {
+                    if (confirmInput) {
+                        confirmInput.value = '1';
+                    }
+                    billFormEl.submit();
+                }
+            }
+        });
     }
 });
 </script>

@@ -118,8 +118,8 @@ class FinancialReportingService
     public function trialBalance(?string $from = null, ?string $to = null): array
     {
         $this->normalizeDates($from, $to);
+        // Include all accounts (including inactive/locked) so historical balances & DR=CR remain intact.
         $accounts = $this->allAccounts()
-            ->where('is_active', true)
             ->with(['group'])
             ->orderBy('code')
             ->get();
@@ -188,7 +188,6 @@ class FinancialReportingService
         $this->normalizeDates($dummyFrom, $dummyFrom, $asOf);
 
         $accounts = $this->allAccounts()
-            ->where('is_active', true)
             ->whereIn('type', ['asset', 'liability', 'equity'])
             ->with(['group'])
             ->orderBy('code')
@@ -219,9 +218,9 @@ class FinancialReportingService
 
         // Calculate Retained Earnings = cumulative Net Income up to asOf (Revenue minus Expenses)
         $revAccounts = $this->allAccounts()
-            ->where('is_active', true)->where('type', 'revenue')->get();
+            ->where('type', 'revenue')->get();
         $expAccounts = $this->allAccounts()
-            ->where('is_active', true)->where('type', 'expense')->get();
+            ->where('type', 'expense')->get();
 
         $totalRevenue = 0;
         foreach ($revAccounts as $a) {
@@ -259,7 +258,6 @@ class FinancialReportingService
         $this->normalizeDates($from, $to);
 
         $accounts = $this->allAccounts()
-            ->where('is_active', true)
             ->whereIn('type', ['revenue', 'expense'])
             ->with(['group'])
             ->orderBy('code')
@@ -324,7 +322,7 @@ class FinancialReportingService
     {
         $this->normalizeDates($from, $to);
 
-        $accountsQuery = $this->allAccounts()->where('is_active', true);
+        $accountsQuery = $this->allAccounts();
         if ($accountId) {
             $accountsQuery->where('id', $accountId);
         }
@@ -431,7 +429,6 @@ class FinancialReportingService
         // Get all cash and bank accounts (by account_type or group membership)
         $cashGroupIds = \App\Models\ErpAccountGroup::whereIn('name', ['Cash', 'Banks'])->pluck('id');
         $cashAccounts = $this->allAccounts()
-            ->where('is_active', true)
             ->where(function($q) use ($cashGroupIds) {
                 $q->whereIn('account_type', ['cash', 'bank', 'mobile_money'])
                   ->orWhereIn('group_id', $cashGroupIds);
@@ -564,7 +561,6 @@ class FinancialReportingService
 
         // Outstanding receivables: debit balance on receivable accounts (from journal lines)
         $receivableAccounts = $this->allAccounts()
-            ->where('is_active', true)
             ->where('type', 'asset')
             ->where('account_type', 'receivable')
             ->get();
@@ -578,7 +574,6 @@ class FinancialReportingService
 
         // Outstanding payables: credit balance on payable accounts (from journal lines)
         $payableAccounts = $this->allAccounts()
-            ->where('is_active', true)
             ->where('type', 'liability')
             ->where('account_type', 'payable')
             ->get();

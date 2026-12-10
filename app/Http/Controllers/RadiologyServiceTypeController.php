@@ -42,7 +42,8 @@ class RadiologyServiceTypeController extends Controller
     public function store(Request $request)
     {
         $request->validate([
-            'name' => 'required|string|max:255|unique:radiology_service_types,name',
+            'name'  => 'required|string|max:255|unique:radiology_service_types,name',
+            'price' => 'required|numeric|min:0|max:99999999.99',
         ]);
 
         $code = Str::slug($request->name, '_');
@@ -58,6 +59,7 @@ class RadiologyServiceTypeController extends Controller
         RadiologyServiceType::create([
             'name'   => $request->name,
             'code'   => $code,
+            'price'  => round((float) $request->price, 2),
             'status' => true,
         ]);
 
@@ -65,17 +67,20 @@ class RadiologyServiceTypeController extends Controller
     }
 
     /**
-     * AJAX PUT — update name and status, returns JSON.
+     * AJAX PUT — update name, price, and status; returns JSON.
+     * Updating price never retroactively modifies existing radiology requests, bills, payments, or GL entries.
      */
     public function update(Request $request, RadiologyServiceType $type)
     {
         $request->validate([
             'name'   => 'required|string|max:255|unique:radiology_service_types,name,' . $type->id,
+            'price'  => 'required|numeric|min:0|max:99999999.99',
             'status' => 'required|in:0,1',
         ]);
 
         $type->update([
             'name'   => $request->name,
+            'price'  => round((float) $request->price, 2),
             'status' => (bool) $request->status,
         ]);
 
@@ -83,6 +88,7 @@ class RadiologyServiceTypeController extends Controller
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
+                'price'   => number_format((float) $type->price, 2, '.', ''),
                 'message' => 'Service type updated successfully.',
             ]);
         }

@@ -20,6 +20,10 @@ Route::middleware(['auth', 'role'])->group(function () {
     Route::post('/profile/avatar', [App\Http\Controllers\ProfileController::class, 'updateAvatar'])->name('profile.avatar.update');
     Route::post('/profile/avatar/remove', [App\Http\Controllers\ProfileController::class, 'removeAvatar'])->name('profile.avatar.remove');
 
+    // Mandatory Password Change
+    Route::get('/password/change', [App\Http\Controllers\Auth\PasswordChangeController::class, 'show'])->name('password.change');
+    Route::post('/password/change', [App\Http\Controllers\Auth\PasswordChangeController::class, 'update'])->name('password.change.update');
+
     // Users (Staff) Management - Admins only
     Route::middleware(['role:super_admin,admin'])->group(function () {
         Route::resource('users', App\Http\Controllers\UserController::class);
@@ -75,6 +79,7 @@ Route::middleware(['auth', 'role'])->group(function () {
     Route::middleware(['role:super_admin,admin,accountant,receptionist,doctor'])->group(function () {
         Route::get('bills/check-consultation-fee', [App\Http\Controllers\BillController::class, 'checkConsultationFee'])->name('bills.check_consultation_fee');
         Route::get('bills/appointment-services', [App\Http\Controllers\BillController::class, 'getAppointmentServices'])->name('bills.appointment_services');
+        Route::get('bills/patient-appointments', [App\Http\Controllers\BillController::class, 'getPatientAppointments'])->name('bills.patient_appointments');
         Route::resource('bills', App\Http\Controllers\BillController::class)->except(['index', 'show']);
         Route::post('bills/{bill}/mark-paid', [App\Http\Controllers\BillController::class, 'markPaid'])->name('bills.markPaid');
         Route::post('bills/{bill}/pay', [App\Http\Controllers\BillController::class, 'pay'])->name('bills.pay');
@@ -129,7 +134,9 @@ Route::middleware(['auth', 'role'])->group(function () {
         // Pharmacy Customer Returns
         Route::get('pharmacy-returns/items-for-sale', [App\Http\Controllers\PharmacyReturnController::class, 'getItemsForSale'])->name('pharmacy_returns.items_for_sale');
         Route::get('pharmacy-returns/{pharmacyReturn}/print', [App\Http\Controllers\PharmacyReturnController::class, 'print'])->name('pharmacy_returns.print');
-        Route::resource('pharmacy-returns', App\Http\Controllers\PharmacyReturnController::class)->names('pharmacy_returns');
+        Route::resource('pharmacy-returns', App\Http\Controllers\PharmacyReturnController::class)
+            ->only(['index', 'create', 'store', 'show'])
+            ->names('pharmacy_returns');
     });
 
     // Prescriptions: Doctors, Nurses, Pharmacists write/manage
@@ -157,6 +164,7 @@ Route::middleware(['auth', 'role'])->group(function () {
     });
     Route::get('lab_reports', [App\Http\Controllers\LabReportController::class, 'index'])->name('lab_reports.index');
     Route::get('lab_reports/{lab_report}', [App\Http\Controllers\LabReportController::class, 'show'])->name('lab_reports.show');
+    Route::post('lab_reports/{lab_report}/release', [App\Http\Controllers\LabReportController::class, 'release'])->name('lab_reports.release')->middleware('role:super_admin,admin,receptionist');
 
     // Lab Tests Master & Categories
     Route::middleware(['role:super_admin,admin,lab_technician'])->group(function () {
@@ -166,7 +174,7 @@ Route::middleware(['auth', 'role'])->group(function () {
         // Lab Test Categories
         Route::post('lab_test_categories/ajax', [App\Http\Controllers\LabTestCategoryController::class, 'storeAjax'])->name('lab_test_categories.storeAjax');
         Route::patch('lab_test_categories/{labTestCategory}/toggle', [App\Http\Controllers\LabTestCategoryController::class, 'toggle'])->name('lab_test_categories.toggle');
-        Route::resource('lab_test_categories', App\Http\Controllers\LabTestCategoryController::class)->except(['show', 'create']);
+        Route::resource('lab_test_categories', App\Http\Controllers\LabTestCategoryController::class)->except(['show', 'create', 'edit']);
 
         // Lab Test Components & Result Parameters
         Route::get('lab_tests/{labTest}/components', [App\Http\Controllers\LabTestComponentController::class, 'index'])->name('lab_tests.components.index');
@@ -353,6 +361,7 @@ Route::middleware(['auth', 'role'])->group(function () {
         
         Route::get('root-admin/settings', [App\Http\Controllers\RootAdminController::class, 'settings'])->name('root_admin.settings');
         Route::post('root-admin/settings', [App\Http\Controllers\RootAdminController::class, 'updateSettings'])->name('root_admin.updateSettings');
+        Route::post('root-admin/settings/browser-protection', [App\Http\Controllers\RootAdminController::class, 'updateBrowserProtection'])->name('root_admin.updateBrowserProtection');
         Route::post('root-admin/settings/login-branding', [App\Http\Controllers\RootAdminController::class, 'updateLoginSettings'])->name('root_admin.updateLoginSettings');
         Route::post('root-admin/settings/login-background', [App\Http\Controllers\RootAdminController::class, 'updateLoginBackground'])->name('root_admin.updateLoginBackground');
 
@@ -475,6 +484,7 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::post('radiology/{radiology}/complete', [App\Http\Controllers\RadiologyController::class, 'complete'])->name('radiology.complete');
         Route::post('radiology/{radiology}/result', [App\Http\Controllers\RadiologyController::class, 'storeResult'])->name('radiology.storeResult');
         Route::post('radiology/{radiology}/update-status', [App\Http\Controllers\RadiologyController::class, 'updateStatus'])->name('radiology.updateStatus');
+        Route::post('radiology/{radiology}/release', [App\Http\Controllers\RadiologyController::class, 'releaseToRadiology'])->name('radiology.release');
     });
 
     // ─── OPERATION THEATER ────────────────────────────────────────────────────
@@ -527,9 +537,9 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::get('blood-bank/requests/create',               [App\Http\Controllers\BloodRequestController::class, 'create'])->name('blood_requests.create');
         Route::post('blood-bank/requests',                     [App\Http\Controllers\BloodRequestController::class, 'store'])->name('blood_requests.store');
         Route::get('blood-bank/requests/{request}',            [App\Http\Controllers\BloodRequestController::class, 'show'])->name('blood_requests.show');
-        Route::put('blood-bank/requests/{request}/approve',    [App\Http\Controllers\BloodRequestController::class, 'approve'])->name('blood_requests.approve');
-        Route::put('blood-bank/requests/{request}/reject',     [App\Http\Controllers\BloodRequestController::class, 'reject'])->name('blood_requests.reject');
-        Route::post('blood-bank/requests/{request}/issue',     [App\Http\Controllers\BloodRequestController::class, 'issue'])->name('blood_requests.issue');
+        Route::put('blood-bank/requests/{bloodRequest}/approve', [App\Http\Controllers\BloodRequestController::class, 'approve'])->name('blood_requests.approve');
+        Route::put('blood-bank/requests/{bloodRequest}/reject',  [App\Http\Controllers\BloodRequestController::class, 'reject'])->name('blood_requests.reject');
+        Route::post('blood-bank/requests/{bloodRequest}/issue',  [App\Http\Controllers\BloodRequestController::class, 'issue'])->name('blood_requests.issue');
         Route::delete('blood-bank/requests/{request}',         [App\Http\Controllers\BloodRequestController::class, 'destroy'])->name('blood_requests.destroy');
         // Transfers
         Route::get('blood-bank/transfers',             [App\Http\Controllers\BloodBankController::class, 'transfersIndex'])->name('blood_transfers.index');
@@ -563,9 +573,9 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::post('ambulance/requests',               [App\Http\Controllers\AmbulanceRequestController::class, 'store'])->name('ambulance_requests.store');
         Route::get('ambulance/requests/{request}',      [App\Http\Controllers\AmbulanceRequestController::class, 'show'])->name('ambulance_requests.show');
         Route::get('ambulance/requests/{request}/edit', [App\Http\Controllers\AmbulanceRequestController::class, 'edit'])->name('ambulance_requests.edit');
-        Route::put('ambulance/requests/{request}',      [App\Http\Controllers\AmbulanceRequestController::class, 'update'])->name('ambulance_requests.update');
+        Route::put('ambulance/requests/{ambRequest}',      [App\Http\Controllers\AmbulanceRequestController::class, 'update'])->name('ambulance_requests.update');
         Route::delete('ambulance/requests/{request}',   [App\Http\Controllers\AmbulanceRequestController::class, 'destroy'])->name('ambulance_requests.destroy');
-        Route::post('ambulance/requests/{request}/complete', [App\Http\Controllers\AmbulanceRequestController::class, 'complete'])->name('ambulance_requests.complete');
+        Route::post('ambulance/requests/{ambRequest}/complete', [App\Http\Controllers\AmbulanceRequestController::class, 'complete'])->name('ambulance_requests.complete');
         // Maintenance
         Route::get('ambulance/maintenance',             [App\Http\Controllers\AmbulanceController::class, 'maintenanceIndex'])->name('ambulance_maintenances.index');
         Route::post('ambulance/maintenance',            [App\Http\Controllers\AmbulanceController::class, 'maintenanceStore'])->name('ambulance_maintenances.store');
@@ -579,6 +589,8 @@ Route::middleware(['auth', 'role'])->group(function () {
     // ─── ERP FINANCE FOUNDATION ───────────────────────────────────────────────
     Route::middleware(['role:super_admin,admin,accountant,root_admin'])->group(function () {
         // Chart of Accounts
+        Route::get('erp/coa/inactive', [App\Http\Controllers\ErpCoaController::class, 'inactive'])->name('erp.coa.inactive');
+        Route::post('erp/coa/{coa}/reactivate', [App\Http\Controllers\ErpCoaController::class, 'reactivate'])->name('erp.coa.reactivate');
         Route::resource('erp/coa', App\Http\Controllers\ErpCoaController::class)->names('erp.coa');
         
         // Account Groups
@@ -898,6 +910,44 @@ Route::middleware(['auth', 'role'])->group(function () {
 
     // ── Customer self-service: My Subscription (read-only) ────────────────
     Route::get('my-subscription', [App\Http\Controllers\MySubscriptionController::class, 'index'])->name('subscriptions.my');
+
+    // ── Discount Control & Approval Routes ────────────────────────────────
+    Route::get('discounts/requests', [App\Http\Controllers\DiscountControlController::class, 'index'])->name('discounts.requests.index');
+    Route::post('discounts/requests', [App\Http\Controllers\DiscountControlController::class, 'storeRequest'])->name('discounts.requests.store');
+    Route::post('discounts/requests/{discountRequest}/approve', [App\Http\Controllers\DiscountControlController::class, 'approve'])->name('discounts.requests.approve');
+    Route::post('discounts/requests/{discountRequest}/reject', [App\Http\Controllers\DiscountControlController::class, 'reject'])->name('discounts.requests.reject');
+    Route::post('discounts/requests/{discountRequest}/correct', [App\Http\Controllers\DiscountControlController::class, 'correctApprovedDiscount'])->name('discounts.requests.correct');
+    Route::get('discounts/limits', [App\Http\Controllers\DiscountControlController::class, 'limitsIndex'])->name('discounts.limits.index');
+    Route::post('discounts/limits', [App\Http\Controllers\DiscountControlController::class, 'saveLimit'])->name('discounts.limits.save');
+    Route::put('discounts/limits/{discountRoleLimit}', [App\Http\Controllers\DiscountControlController::class, 'updateLimit'])->name('discounts.limits.update');
+    Route::delete('discounts/limits/{discountRoleLimit}', [App\Http\Controllers\DiscountControlController::class, 'destroyLimit'])->name('discounts.limits.destroy');
+
+    // ── Insurance Management Routes ───────────────────────────────────────
+    Route::get('insurance', [App\Http\Controllers\InsuranceController::class, 'index'])->name('insurance.index');
+    Route::get('insurance/patient/{patient}', [App\Http\Controllers\InsuranceController::class, 'patientDetail'])->name('insurance.patient.show');
+    Route::get('insurance/providers', [App\Http\Controllers\InsuranceController::class, 'providersIndex'])->name('insurance.providers.index');
+    Route::post('insurance/providers', [App\Http\Controllers\InsuranceController::class, 'storeProvider'])->name('insurance.providers.store');
+    Route::put('insurance/providers/{provider}', [App\Http\Controllers\InsuranceController::class, 'updateProvider'])->name('insurance.providers.update');
+    Route::delete('insurance/providers/{provider}', [App\Http\Controllers\InsuranceController::class, 'destroyProvider'])->name('insurance.providers.destroy');
+
+    Route::get('insurance/organizations', [App\Http\Controllers\InsuranceController::class, 'organizationsIndex'])->name('insurance.organizations.index');
+    Route::post('insurance/organizations', [App\Http\Controllers\InsuranceController::class, 'storeOrganization'])->name('insurance.organizations.store');
+    Route::put('insurance/organizations/{organization}', [App\Http\Controllers\InsuranceController::class, 'updateOrganization'])->name('insurance.organizations.update');
+    Route::delete('insurance/organizations/{organization}', [App\Http\Controllers\InsuranceController::class, 'destroyOrganization'])->name('insurance.organizations.destroy');
+
+    Route::get('insurance/plans', [App\Http\Controllers\InsuranceController::class, 'plansIndex'])->name('insurance.plans.index');
+    Route::post('insurance/plans', [App\Http\Controllers\InsuranceController::class, 'storePlan'])->name('insurance.plans.store');
+    Route::put('insurance/plans/{plan}', [App\Http\Controllers\InsuranceController::class, 'updatePlan'])->name('insurance.plans.update');
+    Route::delete('insurance/plans/{plan}', [App\Http\Controllers\InsuranceController::class, 'destroyPlan'])->name('insurance.plans.destroy');
+
+    Route::get('insurance/cards', [App\Http\Controllers\InsuranceController::class, 'patientCardsIndex'])->name('insurance.cards.index');
+    Route::post('insurance/cards', [App\Http\Controllers\InsuranceController::class, 'storePatientCard'])->name('insurance.cards.store');
+    Route::put('insurance/cards/{patientInsurance}', [App\Http\Controllers\InsuranceController::class, 'updatePatientCard'])->name('insurance.cards.update');
+    Route::delete('insurance/cards/{patientInsurance}', [App\Http\Controllers\InsuranceController::class, 'destroyPatientCard'])->name('insurance.cards.destroy');
+
+    Route::post('insurance/claims/{claim}/adjudicate', [App\Http\Controllers\InsuranceController::class, 'adjudicateClaim'])->name('insurance.claims.adjudicate');
+    Route::post('insurance/claims/{claim}/resolve-dispute', [App\Http\Controllers\InsuranceController::class, 'resolveDispute'])->name('insurance.claims.resolve_dispute');
+    Route::post('insurance/claims/{claim}/remittance', [App\Http\Controllers\InsuranceController::class, 'recordRemittance'])->name('insurance.claims.remittance');
 });
 
 Route::get('/lockdown', function () {

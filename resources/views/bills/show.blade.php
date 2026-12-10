@@ -57,15 +57,23 @@
         </div>
 
         <div class="d-flex align-items-center flex-wrap gap-2">
-            @if($bill->payment_status !== 'paid' && auth()->user()->canShowAction('billing.record_payment'))
-            <button type="button" class="btn btn-sm btn-success shadow-sm collect-payment-btn" 
-                    data-id="{{ $bill->id }}" 
-                    data-number="{{ $bill->bill_number }}"
-                    data-total="{{ number_format($bill->total, 2) }}"
-                    data-outstanding="{{ $bill->outstanding_balance }}"
-                    data-url="{{ route('bills.pay', $bill) }}">
-                <i class="fa-solid fa-circle-check me-1"></i> Collect Payment
-            </button>
+            @if(!in_array($bill->payment_status, ['paid', 'pending_approval', 'cancelled', 'rejected']) && auth()->user()->canShowAction('billing.record_payment'))
+                @if($bill->patient_balance > 0)
+                <button type="button" class="btn btn-sm btn-success shadow-sm collect-payment-btn" 
+                        data-id="{{ $bill->id }}" 
+                        data-number="{{ $bill->bill_number }}"
+                        data-total="{{ number_format($bill->total, 2) }}"
+                        data-outstanding="{{ $bill->patient_balance }}"
+                        data-is-insured="{{ $bill->is_insured ? '1' : '0' }}"
+                        data-insurer-balance="{{ number_format($bill->insurer_balance, 2, '.', '') }}"
+                        data-url="{{ route('bills.pay', $bill) }}">
+                    <i class="fa-solid fa-circle-check me-1"></i> {{ $bill->is_insured ? 'Collect Patient Share' : 'Collect Payment' }}
+                </button>
+                @elseif($bill->is_insured && $bill->insurer_balance > 0)
+                <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-2">
+                    <i class="fa-solid fa-shield-halved me-1"></i> Patient Share Settled — Insurer AR: ${{ number_format($bill->insurer_balance, 2) }}
+                </span>
+                @endif
             @endif
             @if(auth()->user()->canShowAction('billing.download_pdf'))
             <button onclick="downloadPDF('printable-invoice', 'Invoice_{{ $bill->bill_number }}.pdf')" class="btn btn-sm btn-danger-custom shadow-sm">
@@ -79,6 +87,25 @@
             @endif
         </div>
     </div>
+
+    @if($bill->payment_status === 'pending_approval')
+        @php
+            $pendingReq = \App\Models\DiscountRequest::where('bill_id', $bill->id)->latest()->first();
+        @endphp
+        <div class="alert alert-warning shadow-sm border-0 d-flex align-items-center mb-4 d-print-none">
+            <i class="fa-solid fa-triangle-exclamation fa-2x me-3 text-warning"></i>
+            <div>
+                <h5 class="alert-heading fw-bold mb-1">Pending Discount Approval</h5>
+                <p class="mb-0">
+                    This invoice is currently <strong>Pending Discount Approval</strong>. 
+                    @if($pendingReq)
+                        A discount of <strong>${{ number_format($pendingReq->discount_amount, 2) }}</strong> ({{ $pendingReq->discount_percent }}%) was requested by <strong>{{ $pendingReq->requester?->name ?? 'Staff' }}</strong>.
+                    @endif
+                    Financial GL journal entries have not been posted and payments cannot be collected until an authorized administrator approves this discount request.
+                </p>
+            </div>
+        </div>
+    @endif
 
     <!-- ============================================================
          PRINTABLE INVOICE DOCUMENT (Benchmark Architecture & Design)
@@ -141,6 +168,12 @@
                             <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1 ms-1"><i class="fa-solid fa-check me-1"></i>Paid</span>
                         @elseif($bill->payment_status === 'partial')
                             <span class="badge bg-info-subtle text-info border border-info-subtle px-2 py-1 ms-1"><i class="fa-solid fa-circle-half-stroke me-1"></i>Partial</span>
+                        @elseif($bill->payment_status === 'pending_approval')
+                            <span class="badge bg-warning-subtle text-warning border border-warning-subtle px-2 py-1 ms-1"><i class="fa-solid fa-clock me-1"></i>Pending Approval</span>
+                        @elseif($bill->payment_status === 'rejected')
+                            <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle px-2 py-1 ms-1"><i class="fa-solid fa-ban me-1"></i>Rejected</span>
+                        @elseif($bill->payment_status === 'cancelled')
+                            <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle px-2 py-1 ms-1"><i class="fa-solid fa-ban me-1"></i>Cancelled</span>
                         @else
                             <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1 ms-1"><i class="fa-solid fa-clock me-1"></i>Unpaid</span>
                         @endif
@@ -279,12 +312,30 @@
                                 <span class="fw-bold">${{ number_format($bill->total, 2) }}</span>
                             </div>
                             <div class="bill-totals-row">
-                                <span class="text-muted fw-semibold">Total Paid:</span>
+                                <span class="text-muted fw-semibold">{{ $bill->is_insured ? 'Patient Paid:' : 'Total Paid:' }}</span>
                                 <span class="text-success fw-bold">${{ number_format($bill->paid_amount, 2) }}</span>
                             </div>
+                            @if($bill->is_insured)
+                            <div class="bill-totals-row">
+                                <span class="text-muted fw-semibold">Patient Share (Copay):</span>
+                                <span class="text-dark fw-semibold">${{ number_format($bill->patient_copay, 2) }}</span>
+                            </div>
+                            <div class="bill-totals-row">
+                                <span class="text-muted fw-semibold">Patient Balance Due:</span>
+                                <span class="fw-bold {{ $bill->patient_balance > 0 ? 'text-danger' : 'text-success' }}">${{ number_format($bill->patient_balance, 2) }}</span>
+                            </div>
+                            <div class="bill-totals-row">
+                                <span class="text-muted fw-semibold">Insurer Share / Settled:</span>
+                                <span class="text-primary fw-semibold">${{ number_format($bill->insurer_share, 2) }} / ${{ number_format($bill->insurer_settled_amount, 2) }}</span>
+                            </div>
+                            <div class="bill-totals-row">
+                                <span class="text-muted fw-semibold">Insurer Balance Due:</span>
+                                <span class="fw-bold {{ $bill->insurer_balance > 0 ? 'text-primary' : 'text-success' }}">${{ number_format($bill->insurer_balance, 2) }}</span>
+                            </div>
+                            @endif
                             @if($bill->outstanding_balance > 0)
                             <div class="bill-totals-row bill-balance-due">
-                                <span class="fw-bold text-danger">Outstanding Balance:</span>
+                                <span class="fw-bold text-danger">{{ $bill->is_insured ? 'Combined Outstanding:' : 'Outstanding Balance:' }}</span>
                                 <span class="fw-bold text-danger">${{ number_format($bill->outstanding_balance, 2) }}</span>
                             </div>
                             @else
@@ -1295,13 +1346,20 @@ $(document).ready(function() {
         const number = $(this).data('number');
         const total = $(this).data('total');
         const outstanding = parseFloat($(this).data('outstanding')) || 0;
+        const isInsured = String($(this).data('is-insured')) === '1';
+        const insurerBalance = parseFloat($(this).data('insurer-balance')) || 0;
+        const balanceLabel = isInsured ? 'Remaining Patient Responsibility' : 'Outstanding Balance';
+        const insurerHint = isInsured
+            ? `<div class="small text-primary mt-1"><i class="fa-solid fa-shield-halved me-1"></i>Insurer Responsibility Remaining: <strong>$${insurerBalance.toFixed(2)}</strong> (settled separately via Insurance Claims)</div>`
+            : '';
         
         Swal.fire({
-            title: 'Collect Bill Payment',
+            title: isInsured ? 'Collect Patient Copay Payment' : 'Collect Bill Payment',
             html: `
                 <p class="text-muted mb-3">Bill: <strong class="text-dark">${number}</strong> | Total: <strong class="text-dark">$${total}</strong></p>
                 <div class="mb-3 text-start">
-                    <label class="form-label fw-bold">Outstanding Balance: <strong class="text-danger">$${outstanding.toFixed(2)}</strong></label>
+                    <label class="form-label fw-bold">${balanceLabel}: <strong class="text-danger">$${outstanding.toFixed(2)}</strong></label>
+                    ${insurerHint}
                 </div>
                 <div class="mb-3 text-start">
                     <label class="form-label fw-bold">RV Number <span class="text-danger">*</span></label>
@@ -1355,7 +1413,9 @@ $(document).ready(function() {
                     return false;
                 }
                 if (payAmount > outstanding) {
-                    Swal.showValidationMessage(`Amount cannot exceed the outstanding balance ($${outstanding.toFixed(2)})`);
+                    Swal.showValidationMessage(isInsured
+                        ? `Amount cannot exceed the patient's allocated responsibility ($${outstanding.toFixed(2)}). The remaining amount belongs to the insurer.`
+                        : `Amount cannot exceed the outstanding balance ($${outstanding.toFixed(2)})`);
                     return false;
                 }
                 if (!accountId) {

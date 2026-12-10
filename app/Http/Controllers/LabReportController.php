@@ -20,6 +20,8 @@ class LabReportController extends Controller
             $query->whereHas('staff', function ($q) use ($user) {
                 $q->where('user_id', $user->id);
             });
+        } elseif ($user->isLabTechnician()) {
+            $query->where('is_released', true);
         }
 
         $reports = $query->latest()->get();
@@ -66,6 +68,9 @@ class LabReportController extends Controller
             'test_date' => $request->test_date,
             'result_summary' => $request->result_summary,
             'status' => $request->input('status', 'pending') ?: 'pending',
+            'is_released' => false,
+            'released_at' => null,
+            'released_by' => null,
             'report_file' => $filePath,
             'created_by' => auth()->id(),
         ]);
@@ -81,12 +86,20 @@ class LabReportController extends Controller
 
     public function show(LabReport $labReport)
     {
+        // A3-guard: Lab Technicians cannot view unreleased requests via direct URL
+        if (auth()->user()->isLabTechnician() && !$labReport->is_released) {
+            abort(403, 'This laboratory request has not been released by Reception and is not yet available for lab processing.');
+        }
         $labReport->load(['patient', 'staff.user', 'technician', 'labTest', 'labTests', 'componentResults']);
         return view('lab_reports.show', compact('labReport'));
     }
 
     public function edit(LabReport $labReport)
     {
+        // A3-guard: Lab Technicians cannot edit unreleased requests
+        if (auth()->user()->isLabTechnician() && !$labReport->is_released) {
+            abort(403, 'This laboratory request has not been released by Reception.');
+        }
         $patients = Patient::get();
         $doctorSlugs = \App\Models\Role::slugsForSystemRole('doctor');
         $doctors = Staff::with('user')
@@ -105,6 +118,11 @@ class LabReportController extends Controller
 
     public function update(Request $request, LabReport $labReport)
     {
+        // A3-guard: Lab Technicians cannot update unreleased requests
+        if (auth()->user()->isLabTechnician() && !$labReport->is_released) {
+            abort(403, 'This laboratory request has not been released by Reception.');
+        }
+
         $request->validate([
             'patient_id' => 'required|exists:patients,id',
             'staff_id' => 'nullable|exists:staff,id',
@@ -175,6 +193,8 @@ class LabReportController extends Controller
             $filePath = $request->file('report_file')->store('lab_reports', 'public');
         }
 
+        $isDoctor = auth()->user()->isDoctor();
+
         $labReport = LabReport::create([
             'patient_id' => $request->patient_id,
             'staff_id' => $request->staff_id ?: null,
@@ -182,8 +202,11 @@ class LabReportController extends Controller
             'lab_test_id' => $request->lab_test_ids[0],
             'test_date' => $request->test_date,
             'result_summary' => $request->result_summary,
-            'doctor_notes' => auth()->user()->isDoctor() ? $request->doctor_notes : null,
+            'doctor_notes' => $isDoctor ? $request->doctor_notes : null,
             'status' => $request->status,
+            'is_released' => false,
+            'released_at' => null,
+            'released_by' => null,
             'report_file' => $filePath,
             'created_by' => auth()->id(),
         ]);
@@ -199,6 +222,14 @@ class LabReportController extends Controller
 
     public function getResults(LabReport $labReport)
     {
+        // A3-guard: Lab Technicians cannot access unreleased request results
+        if (auth()->user()->isLabTechnician() && !$labReport->is_released) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This laboratory request has not been released by Reception.'
+            ], 403);
+        }
+
         $labReport->load(['patient', 'staff.user', 'staff.department', 'labTests.components', 'componentResults']);
         
         $age = $labReport->patient->dob ? \Carbon\Carbon::parse($labReport->patient->dob)->age : 'N/A';
@@ -402,6 +433,14 @@ class LabReportController extends Controller
 
     public function storeResults(Request $request, LabReport $labReport)
     {
+        // Enforce Request Release check: Lab technicians cannot enter results for unreleased requests
+        if (!$labReport->is_released) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Laboratory request has not been released by Reception. Result entry is blocked until released.'
+            ], 403);
+        }
+
         // Enforce Lab Result/Summary permission server-side (#14)
         if (!auth()->user()->isAdmin() && !auth()->user()->hasPermission('lab_reports.result')) {
             return response()->json([
@@ -775,5 +814,110 @@ class LabReportController extends Controller
                 'lab_report_id' => $labReport->id,
             ]);
         });
+    }
+
+    /**
+     * Release a laboratory request to the laboratory.
+     * Initiated by Receptionist or Admin. Payment is NOT required to release.
+     */
+    public function release(Request $request, LabReport $labReport)
+    {
+        $user = auth()->user();
+
+        // Doctors and Lab Technicians cannot release
+        if ($user->isDoctor() && !$user->isAdmin()) {
+            abort(403, 'Doctors cannot release laboratory requests to the lab.');
+        }
+        if ($user->isLabTechnician() && !$user->isAdmin()) {
+            abort(403, 'Lab Technicians cannot release laboratory requests to the lab.');
+        }
+
+        // Only Receptionists and Admins can release
+        $isReceptionOrAdmin = $user->isRootAdmin() || $user->isAdmin() || in_array($user->role, ['receptionist', 'admin', 'super_admin', 'root_admin']);
+        if (!$isReceptionOrAdmin) {
+            abort(403, 'Unauthorized. Only Receptionists and Administrators can release laboratory requests.');
+        }
+
+        // Bill validation: Require a valid corresponding bill before release
+        $billId = $request->filled('bill_id') ? (int) $request->bill_id : (int) $labReport->bill_id;
+
+        if (!$billId) {
+            $errorMessage = 'Cannot release laboratory request: A corresponding patient bill must be created before release.';
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $errorMessage], 422);
+            }
+            return redirect()->back()->with('error', $errorMessage);
+        }
+
+        $bill = \App\Models\Bill::find($billId);
+        if (!$bill) {
+            $errorMessage = 'Cannot release laboratory request: The specified bill does not exist.';
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $errorMessage], 422);
+            }
+            return redirect()->back()->with('error', $errorMessage);
+        }
+
+        // Mismatched patient validation
+        if ((int)$bill->patient_id !== (int)$labReport->patient_id) {
+            $errorMessage = 'Cannot release laboratory request: Bill #' . $bill->bill_number . ' belongs to a different patient.';
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $errorMessage], 422);
+            }
+            return redirect()->back()->with('error', $errorMessage);
+        }
+
+        // Do not allow caller to replace existing valid bill association with an unrelated bill
+        if ($labReport->bill_id && (int)$labReport->bill_id !== (int)$bill->id) {
+            $existingBill = \App\Models\Bill::find($labReport->bill_id);
+            if ($existingBill && (int)$existingBill->patient_id === (int)$labReport->patient_id) {
+                $errorMessage = 'Cannot replace existing bill association #' . $existingBill->bill_number . ' with a different bill.';
+                if ($request->expectsJson() || $request->ajax()) {
+                    return response()->json(['success' => false, 'message' => $errorMessage], 422);
+                }
+                return redirect()->back()->with('error', $errorMessage);
+            }
+        }
+
+        // Verify that the bill actually covers or is linked to the relevant Lab Request
+        $isLinked = ((int)$labReport->bill_id === (int)$bill->id) || $bill->labReports()->where('id', $labReport->id)->exists();
+        if (!$isLinked && !empty($bill->notes)) {
+            $decoded = json_decode($bill->notes, true);
+            if (is_array($decoded) && !empty($decoded['items'])) {
+                foreach ($decoded['items'] as $it) {
+                    if ((isset($it['lab_report_id']) && (int)$it['lab_report_id'] === (int)$labReport->id) ||
+                        (isset($it['type']) && $it['type'] === 'lab' && isset($it['id']) && (int)$it['id'] === (int)$labReport->id)) {
+                        $isLinked = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!$isLinked) {
+            $errorMessage = 'Cannot release laboratory request: Bill #' . $bill->bill_number . ' is not associated with this specific lab request.';
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $errorMessage], 422);
+            }
+            return redirect()->back()->with('error', $errorMessage);
+        }
+
+        // Link and release (Note: payment_status is NOT restricted; unpaid/partial bills are valid)
+        $labReport->update([
+            'is_released' => true,
+            'released_at' => now(),
+            'released_by' => $user->id,
+            'bill_id'     => $bill->id,
+        ]);
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Laboratory request has been released to the Lab.',
+                'lab_report_id' => $labReport->id,
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Laboratory request has been released to the Lab.');
     }
 }

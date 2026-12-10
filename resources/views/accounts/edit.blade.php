@@ -18,12 +18,23 @@
     @endif
     <div class="card shadow-sm border-0 rounded-3">
         <div class="card-body p-4">
+            @php $isSystemAccount = $account->isSystemProtected(); @endphp
+            @if($isSystemAccount)
+            <div class="alert alert-info mb-3 small">
+                <i class="fa-solid fa-shield-halved me-1"></i> <strong>System Account:</strong> Core system accounts cannot be renamed.
+            </div>
+            @endif
             <form action="{{ route('accounts.update', $account) }}" method="POST">
                 @csrf @method('PUT')
                 <div class="row g-4">
                     <div class="col-md-6">
                         <label class="form-label fw-bold">Account Name <span class="text-danger">*</span></label>
-                        <input type="text" name="name" class="form-control" value="{{ old('name', $account->name) }}" required>
+                        @if($isSystemAccount)
+                            <input type="hidden" name="name" value="{{ $account->name }}">
+                            <input type="text" class="form-control bg-light text-muted" value="{{ $account->name }}" readonly disabled>
+                        @else
+                            <input type="text" name="name" class="form-control" value="{{ old('name', $account->name) }}" required>
+                        @endif
                     </div>
                     <div class="col-md-3">
                         <label class="form-label fw-bold text-muted">Account Type</label>

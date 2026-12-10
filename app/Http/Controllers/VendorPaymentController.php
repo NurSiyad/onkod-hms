@@ -26,7 +26,7 @@ class VendorPaymentController extends Controller
         $vendors  = Vendor::where('status', 'active')->orderBy('name')->get();
         $invoices = PurchaseInvoice::whereIn('payment_status', ['unpaid', 'partial'])
                                    ->with('vendor')->latest()->get();
-        $accounts = Account::where('is_active', true)->orWhereNull('is_active')->get();
+        $accounts = Account::selectableActive()->get();
         $selectedVendor = $request->get('vendor_id');
         $nextSerial = VendorPayment::nextSerialNumber();
         return view('vendor_payments.create', compact('vendors', 'invoices', 'accounts', 'selectedVendor', 'nextSerial'));
@@ -41,7 +41,16 @@ class VendorPaymentController extends Controller
             'amount'              => 'required|numeric|min:0.01',
             'payment_date'        => 'required|date',
             'payment_method'      => 'required|in:cash,bank,mobile_money,cheque',
-            'account_id'          => 'required|exists:accounts,id',
+            'account_id'          => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected payment account is {$acc->status} and cannot be used.");
+                    }
+                },
+            ],
         ]);
 
         try {
@@ -101,7 +110,7 @@ class VendorPaymentController extends Controller
         $invoices = PurchaseInvoice::whereIn('payment_status', ['unpaid', 'partial'])
                     ->orWhere('id', $vendorPayment->purchase_invoice_id)
                     ->with('vendor')->latest()->get()->unique('id');
-        $accounts = Account::where('is_active', true)->orWhereNull('is_active')->get();
+        $accounts = Account::selectableActive()->get();
         return view('vendor_payments.edit', compact('vendorPayment', 'vendors', 'invoices', 'accounts'));
     }
 
@@ -113,7 +122,16 @@ class VendorPaymentController extends Controller
             'amount'              => 'required|numeric|min:0.01',
             'payment_date'        => 'required|date',
             'payment_method'      => 'required|in:cash,bank,mobile_money,cheque',
-            'account_id'          => 'required|exists:accounts,id',
+            'account_id'          => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected payment account is {$acc->status} and cannot be used.");
+                    }
+                },
+            ],
         ]);
 
         try {

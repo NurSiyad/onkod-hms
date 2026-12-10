@@ -38,6 +38,21 @@ class UserSessionMiddleware
                 return redirect()->route('login')->withErrors(['email' => 'Your session has been terminated by the administrator.']);
             }
 
+            // 3b. Mandatory Password Change on First Login / Reset
+            if ($user->must_change_password) {
+                $routeName = $request->route() ? $request->route()->getName() : null;
+                $path = $request->path();
+                $allowedRoutes = ['password.change', 'password.change.update', 'logout'];
+                $allowedPaths = ['password/change', 'logout', 'api/ping'];
+
+                if (!in_array($routeName, $allowedRoutes, true) && !in_array($path, $allowedPaths, true)) {
+                    if ($request->expectsJson() || $request->ajax()) {
+                        return response()->json(['message' => 'Password change required before proceeding.'], 403);
+                    }
+                    return redirect()->route('password.change')->with('warning', 'You must change your default password before accessing the system.');
+                }
+            }
+
             // 4. Restore Idle → Online on real page navigations and form submissions.
             //
             //    last_activity_at is primarily managed by the /api/ping heartbeat endpoint,

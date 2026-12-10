@@ -71,6 +71,20 @@ class PermissionHierarchyService
                         'icon' => 'fa-file-invoice-dollar',
                         'prefixes' => ['billing.'],
                     ],
+                    'Discount Approvals' => [
+                        'icon' => 'fa-tags',
+                        'exact' => [
+                            'discounts.view_requests',
+                            'discounts.create_request',
+                            'discounts.approve_request',
+                            'discounts.reject_request',
+                            'discounts.correct_approved',
+                        ],
+                    ],
+                    'Discount Limits' => [
+                        'icon' => 'fa-sliders',
+                        'exact' => ['discount.manage_limits'],
+                    ],
                     'Finance Audit Logs' => [
                         'icon' => 'fa-file-shield',
                         'prefixes' => ['audit_logs.'],
@@ -82,6 +96,37 @@ class PermissionHierarchyService
                     'Expense' => [
                         'icon' => 'fa-money-bill-wave',
                         'prefixes' => ['expenses.'],
+                    ],
+                ],
+            ],
+
+            'Insurance Management' => [
+                'icon' => 'fa-shield-halved',
+                'items' => [
+                    'Insurance Claims & Dashboard' => [
+                        'icon' => 'fa-chart-pie',
+                        'exact' => [
+                            'insurance.view',
+                            'insurance.claims.adjudicate',
+                            'insurance.claims.resolve_dispute',
+                            'insurance.claims.remittance',
+                        ],
+                    ],
+                    'Patient Insurance Cards' => [
+                        'icon' => 'fa-id-card',
+                        'prefixes' => ['insurance.cards.'],
+                    ],
+                    'Insurance Coverage Plans' => [
+                        'icon' => 'fa-file-contract',
+                        'prefixes' => ['insurance.plans.'],
+                    ],
+                    'Insurance Providers' => [
+                        'icon' => 'fa-building-shield',
+                        'prefixes' => ['insurance.providers.'],
+                    ],
+                    'Employer Organizations' => [
+                        'icon' => 'fa-building',
+                        'prefixes' => ['insurance.organizations.'],
                     ],
                 ],
             ],
@@ -417,7 +462,7 @@ class PermissionHierarchyService
                     ],
                     'Subscription Lifecycle' => [
                         'icon'     => 'fa-rotate',
-                        'prefixes' => ['subscriptions.assign', 'subscriptions.renew', 'subscriptions.suspend'],
+                        'prefixes' => ['subscriptions.assign', 'subscriptions.renew', 'subscriptions.suspend', 'subscriptions.edit', 'subscriptions.delete'],
                     ],
                     'Subscription Payments' => [
                         'icon'     => 'fa-receipt',
@@ -515,12 +560,19 @@ class PermissionHierarchyService
             'Appointments' => ['appointments'],
             "Today's Queue" => ['today_queue'],
             'Billing' => ['billing'],
+            'Discount Approvals' => ['discount_requests'],
+            'Discount Limits' => ['discount_limits'],
             'Finance Audit Logs' => ['audit_logs', 'system_audit_logs', 'ra_audit_logs'],
             'Financial Accounts' => ['accounts'],
             'Expense' => ['expenses'],
+            'Insurance Claims & Dashboard' => ['insurance_dashboard'],
+            'Patient Insurance Cards' => ['insurance_cards'],
+            'Insurance Coverage Plans' => ['insurance_plans'],
+            'Insurance Providers' => ['insurance_providers'],
+            'Employer Organizations' => ['insurance_organizations'],
             'Medicines' => ['medicines', 'pharmacy'],
             'Medicine Units' => ['units', 'pharmacy'],
-            'Pharmacy POS' => ['pharmacy_sales', 'pharmacy'],
+            'Pharmacy POS' => ['pharmacy_sales', 'pharmacy_returns', 'pharmacy'],
             'Prescriptions' => ['prescriptions', 'pharmacy'],
             'Emergency Dept' => ['emergency'],
             'IPD Admissions' => ['admissions'],
@@ -595,6 +647,19 @@ class PermissionHierarchyService
     protected static array $permToSidebarCache = [];
 
     /**
+     * Permission slugs that represent cross-cutting capabilities or display controls
+     * and do not require Level 1 sidebar menu access.
+     *
+     * @return array<string>
+     */
+    public static function ungatedPermissions(): array
+    {
+        return [
+            'lab_reports.view_prices',
+        ];
+    }
+
+    /**
      * Get the Level 1 sidebar menu key(s) required for a given permission slug.
      *
      * @param string $permissionSlug
@@ -602,6 +667,10 @@ class PermissionHierarchyService
      */
     public static function getSidebarMenusForPermission(string $permissionSlug): array
     {
+        if (in_array($permissionSlug, static::ungatedPermissions(), true)) {
+            return [];
+        }
+
         if (isset(static::$permToSidebarCache[$permissionSlug])) {
             return static::$permToSidebarCache[$permissionSlug];
         }

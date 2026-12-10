@@ -13,7 +13,8 @@ class AccountController extends Controller
     public function index()
     {
         $accounts = Account::latest()->get();
-        return view('accounts.index', compact('accounts'));
+        $deletionBlocks = Account::deletionBlockReasonsForCollection($accounts);
+        return view('accounts.index', compact('accounts', 'deletionBlocks'));
     }
 
     public function create()
@@ -151,7 +152,15 @@ class AccountController extends Controller
             'name' => 'required|string|max:255',
         ]);
 
-        $account->update($request->only('name'));
+        if ($account->isSystemProtected() && trim((string)$request->name) !== trim((string)$account->name)) {
+            return back()->withInput()->withErrors([
+                'name' => 'System-protected accounts cannot be renamed.',
+            ]);
+        }
+
+        if (!$account->isSystemProtected()) {
+            $account->update($request->only('name'));
+        }
 
         return redirect()->route('accounts.index')->with('success', 'Financial account updated successfully.');
     }
@@ -208,62 +217,8 @@ class AccountController extends Controller
 
     public function destroy(Account $account)
     {
-        // Check if has sub-accounts
-        $hasChildren = Account::withoutGlobalScope('payment_methods_only')
-            ->where('parent_id', $account->id)
-            ->exists();
-
-        if ($hasChildren) {
-            return back()->with('error', 'Cannot delete account with sub-accounts.');
-        }
-
-        if ($account->transactions()->exists() || \DB::table('account_transactions')->where('account_id', $account->id)->orWhere('transfer_to_account_id', $account->id)->exists()) {
-            return back()->with('error', 'Cannot delete account because related transactions exist.');
-        }
-
-        if (\App\Models\ErpJournalLine::where('account_id', $account->id)->exists()) {
-            return back()->with('error', 'Cannot delete account because it is referenced in ERP journal entries.');
-        }
-
-        if (\DB::table('bills')->where('account_id', $account->id)->exists()) {
-            return back()->with('error', 'Cannot delete account because patient billing records reference it.');
-        }
-
-        if (\DB::table('expenses')->where('account_id', $account->id)->orWhere('expense_account_id', $account->id)->exists()) {
-            return back()->with('error', 'Cannot delete account because expense records reference it.');
-        }
-
-        if (\DB::table('pharmacy_sales')->where('account_id', $account->id)->orWhere('discount_account_id', $account->id)->exists()) {
-            return back()->with('error', 'Cannot delete account because pharmacy sales reference it.');
-        }
-
-        if (\Illuminate\Support\Facades\Schema::hasTable('pharmacy_returns') && \DB::table('pharmacy_returns')->where('refund_account_id', $account->id)->exists()) {
-            return back()->with('error', 'Cannot delete account because pharmacy returns reference it.');
-        }
-
-        if (\Illuminate\Support\Facades\Schema::hasTable('purchase_invoices') && \DB::table('purchase_invoices')->where('account_id', $account->id)->orWhere('discount_account_id', $account->id)->exists()) {
-            return back()->with('error', 'Cannot delete account because purchase invoices reference it.');
-        }
-
-        if (\Illuminate\Support\Facades\Schema::hasTable('vendor_payments') && \DB::table('vendor_payments')->where('account_id', $account->id)->exists()) {
-            return back()->with('error', 'Cannot delete account because vendor payments reference it.');
-        }
-
-        if (\DB::table('payrolls')->where('account_id', $account->id)->orWhere('expense_account_id', $account->id)->exists()
-            || (\Illuminate\Support\Facades\Schema::hasTable('payroll_payments') && \DB::table('payroll_payments')->where('account_id', $account->id)->orWhere('expense_account_id', $account->id)->exists())) {
-            return back()->with('error', 'Cannot delete account because payroll payment records reference it.');
-        }
-
-        if (\Illuminate\Support\Facades\Schema::hasTable('salary_advances') && \DB::table('salary_advances')->where('account_id', $account->id)->orWhere('advance_account_id', $account->id)->exists()) {
-            return back()->with('error', 'Cannot delete account because salary advance records reference it.');
-        }
-
-        if ((\Illuminate\Support\Facades\Schema::hasTable('fixed_assets') && \DB::table('fixed_assets')->where('payment_account_id', $account->id)->exists())
-            || (\Illuminate\Support\Facades\Schema::hasTable('fixed_asset_categories') && \DB::table('fixed_asset_categories')->where('asset_account_id', $account->id)
-                ->orWhere('accum_depreciation_account_id', $account->id)
-                ->orWhere('depreciation_expense_account_id', $account->id)
-                ->orWhere('payment_account_id', $account->id)->exists())) {
-            return back()->with('error', 'Cannot delete account because it is configured as a control account in asset categories or fixed assets.');
+        if ($reason = $account->deletionBlockReason()) {
+            return back()->with('error', $reason);
         }
 
         \DB::transaction(function () use ($account) {
@@ -562,9 +517,7 @@ class AccountController extends Controller
     {
         $coaAccounts = Account::withoutGlobalScope('payment_methods_only')
             ->where('is_coa_only', true)
-            ->where(function ($q) {
-                $q->where('is_active', true)->orWhereNull('is_active');
-            })
+            ->selectableActive()
             ->orderBy('code')
             ->get();
         return view('accounts.deposit', compact('account', 'coaAccounts'));
@@ -572,6 +525,9 @@ class AccountController extends Controller
 
     public function processDeposit(Account $account, Request $request)
     {
+        if (!$account->isOperationalActive()) {
+            return back()->withErrors(['account_id' => "This account is {$account->status} and cannot receive new deposits."])->withInput();
+        }
         $request->validate([
             'amount'            => 'required|numeric|min:0.01',
             'description'       => 'nullable|string',
@@ -579,6 +535,12 @@ class AccountController extends Controller
             'credit_account_id' => [
                 'required',
                 Rule::exists('accounts', 'id')->where('is_coa_only', true),
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected credit account is {$acc->status} and cannot be used.");
+                    }
+                },
             ],
         ], [
             'credit_account_id.exists' => 'The selected credit account is invalid or is not a Chart of Accounts (COA-only) account.',
@@ -642,9 +604,7 @@ class AccountController extends Controller
     {
         $coaAccounts = Account::withoutGlobalScope('payment_methods_only')
             ->where('is_coa_only', true)
-            ->where(function ($q) {
-                $q->where('is_active', true)->orWhereNull('is_active');
-            })
+            ->selectableActive()
             ->orderBy('code')
             ->get();
         return view('accounts.withdraw', compact('account', 'coaAccounts'));
@@ -652,6 +612,9 @@ class AccountController extends Controller
 
     public function processWithdraw(Account $account, Request $request)
     {
+        if (!$account->isOperationalActive()) {
+            return back()->withErrors(['account_id' => "This account is {$account->status} and cannot process new withdrawals."])->withInput();
+        }
         $request->validate([
             'amount'           => 'required|numeric|min:0.01',
             'description'      => 'nullable|string',
@@ -659,6 +622,12 @@ class AccountController extends Controller
             'debit_account_id' => [
                 'required',
                 Rule::exists('accounts', 'id')->where('is_coa_only', true),
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected debit account is {$acc->status} and cannot be used.");
+                    }
+                },
             ],
         ], [
             'debit_account_id.exists' => 'The selected debit account is invalid or is not a Chart of Accounts (COA-only) account.',
@@ -723,15 +692,34 @@ class AccountController extends Controller
 
     public function showTransfer()
     {
-        $accounts = Account::where('is_active', true)->orWhereNull('is_active')->get();
+        $accounts = Account::selectableActive()->get();
         return view('accounts.transfer', compact('accounts'));
     }
 
     public function processTransfer(Request $request)
     {
         $request->validate([
-            'from_account_id' => 'required|exists:accounts,id',
-            'to_account_id'   => 'required|exists:accounts,id|different:from_account_id',
+            'from_account_id' => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("Source account is {$acc->status} and cannot be used for transfers.");
+                    }
+                },
+            ],
+            'to_account_id'   => [
+                'required',
+                'exists:accounts,id',
+                'different:from_account_id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("Destination account is {$acc->status} and cannot be used for transfers.");
+                    }
+                },
+            ],
             'amount'          => 'required|numeric|min:0.01',
             'description'     => 'nullable|string',
         ]);

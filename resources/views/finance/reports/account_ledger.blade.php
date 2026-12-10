@@ -151,7 +151,7 @@
                             —
                             @endif
                         </td>
-                        <td><span class="badge bg-light text-dark border small text-capitalize">{{ $line->entry->source_module ?? 'manual' }}</span></td>
+                        <td><span class="badge bg-light text-dark border small text-capitalize">{{ str_replace('_', ' ', $line->entry->source_module ?? 'manual') }}</span></td>
                         <td>
                             @if($line->costCenter)
                                 <span class="badge bg-info text-dark">{{ $line->costCenter->code }}</span>

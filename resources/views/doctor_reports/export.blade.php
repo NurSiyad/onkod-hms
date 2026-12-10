@@ -170,5 +170,6 @@
     <p>No doctor profile linked.</p>
     @endif
 
+@include('layouts.partials.browser_protection')
 </body>
 </html>

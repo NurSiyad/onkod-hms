@@ -352,7 +352,13 @@
                                 @php
                                     $roleActions = $role->action_controls;
                                     $isDefaultAll = ($roleActions === null);
+                                    $legacyPatientTabsDefault = !$isDefaultAll && \App\Services\ActionControlService::isLegacyPatientTabsDefault((array)$roleActions);
+                                    $legacyErpCoaDefault = !$isDefaultAll && \App\Services\ActionControlService::isLegacyErpCoaDefault((array)$roleActions);
+                                    $patientTabKeysList = \App\Services\ActionControlService::patientTabKeys();
+                                    $erpCoaKeysList = \App\Services\ActionControlService::erpCoaKeys();
                                 @endphp
+                                <input type="hidden" name="patient_tabs_configured" value="1">
+                                <input type="hidden" name="erp_coa_configured" value="1">
 
                                 <div class="accordion accordion-flush" id="actionsAccordion">
                                     @foreach($actionTree as $groupName => $groupData)
@@ -361,7 +367,9 @@
                                         $groupOldChecked = 0;
                                         foreach ($groupData['items'] as $it) {
                                             foreach (array_keys($it['actions']) as $actKey) {
-                                                if (is_array(old('action_controls')) ? in_array($actKey, old('action_controls', [])) : ($isDefaultAll || in_array($actKey, (array)$roleActions))) {
+                                                $legacyChecked = ($legacyPatientTabsDefault && in_array($actKey, $patientTabKeysList, true))
+                                                    || ($legacyErpCoaDefault && in_array($actKey, $erpCoaKeysList, true));
+                                                if (is_array(old('action_controls')) ? in_array($actKey, old('action_controls', [])) : ($isDefaultAll || $legacyChecked || in_array($actKey, (array)$roleActions))) {
                                                     $groupOldChecked++;
                                                 }
                                             }
@@ -396,7 +404,9 @@
                                                         $itemSlug = Str::slug($groupName . '-' . $itemName);
                                                         $itemOldChecked = 0;
                                                         foreach (array_keys($itemData['actions']) as $actKey) {
-                                                            if (is_array(old('action_controls')) ? in_array($actKey, old('action_controls', [])) : ($isDefaultAll || in_array($actKey, (array)$roleActions))) {
+                                                            $legacyChecked = ($legacyPatientTabsDefault && in_array($actKey, $patientTabKeysList, true))
+                                                                || ($legacyErpCoaDefault && in_array($actKey, $erpCoaKeysList, true));
+                                                            if (is_array(old('action_controls')) ? in_array($actKey, old('action_controls', [])) : ($isDefaultAll || $legacyChecked || in_array($actKey, (array)$roleActions))) {
                                                                 $itemOldChecked++;
                                                             }
                                                         }
@@ -420,9 +430,11 @@
                                                                 <div class="row g-2">
                                                                     @foreach($itemData['actions'] as $actionKey => $actionLabel)
                                                                     @php
+                                                                        $legacyChecked = ($legacyPatientTabsDefault && in_array($actionKey, $patientTabKeysList, true))
+                                                                            || ($legacyErpCoaDefault && in_array($actionKey, $erpCoaKeysList, true));
                                                                         $isChecked = is_array(old('action_controls'))
                                                                             ? in_array($actionKey, old('action_controls', []))
-                                                                            : ($isDefaultAll || in_array($actionKey, (array)$roleActions));
+                                                                            : ($isDefaultAll || $legacyChecked || in_array($actionKey, (array)$roleActions));
                                                                     @endphp
                                                                     <div class="col-sm-6">
                                                                         <div class="form-check border rounded p-2 m-0 h-100 {{ $isChecked ? 'bg-primary bg-opacity-10 border-primary' : '' }}">

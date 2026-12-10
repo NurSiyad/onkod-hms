@@ -295,6 +295,11 @@ class User extends Authenticatable
         return $this->role === 'lab_technician' || $this->baseRole() === 'lab_technician';
     }
 
+    public function isRadiologyTechnician(): bool
+    {
+        return $this->role === 'radiology_technician' || $this->baseRole() === 'radiology_technician';
+    }
+
     public function staff()
     {
         return $this->hasOne(Staff::class);
@@ -430,6 +435,23 @@ class User extends Authenticatable
     }
 
     /**
+     * Determine whether the user is authorized to view laboratory test prices.
+     *
+     * Rule:
+     * - Root Admin retains unrestricted bypass.
+     * - Every other role (Doctor, Receptionist, Nurse, Lab Tech, Cashier, etc.) is evaluated
+     *   against the dedicated 'lab_reports.view_prices' permission.
+     */
+    public function canViewLabPrices(): bool
+    {
+        if ($this->isRootAdmin()) {
+            return true;
+        }
+
+        return $this->hasPermission('lab_reports.view_prices');
+    }
+
+    /**
      * Determine if a sidebar menu should be visible to this user.
      */
     public function canShowMenu(string $menuKey): bool
@@ -493,8 +515,13 @@ class User extends Authenticatable
         }
 
         // 1. Check Level 2: Does the user have the underlying Level 2 permission?
+        // Fail closed for unregistered/unknown action keys so neither NULL action_controls
+        // nor missing map entries can expose protected UI actions.
         $requiredPermission = \App\Services\ActionControlService::getRequiredPermission($actionKey);
-        if ($requiredPermission && !$this->hasPermission($requiredPermission)) {
+        if (!$requiredPermission || !in_array($actionKey, \App\Services\ActionControlService::allKeys(), true)) {
+            return false;
+        }
+        if (!$this->hasPermission($requiredPermission)) {
             return false;
         }
 
@@ -511,6 +538,17 @@ class User extends Authenticatable
 
         $actionControls = $role->action_controls ?? [];
         if (in_array($actionKey, $actionControls, true)) {
+            return true;
+        }
+
+        // Preserve existing role access for newly added Patient Profile Tabs & ERP COA actions
+        // when the role's action_controls array predates those controls.
+        if (in_array($actionKey, \App\Services\ActionControlService::patientTabKeys(), true)
+            && \App\Services\ActionControlService::isLegacyPatientTabsDefault($actionControls)) {
+            return true;
+        }
+        if (in_array($actionKey, \App\Services\ActionControlService::erpCoaKeys(), true)
+            && \App\Services\ActionControlService::isLegacyErpCoaDefault($actionControls)) {
             return true;
         }
 

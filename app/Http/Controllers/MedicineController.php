@@ -324,7 +324,7 @@ class MedicineController extends Controller
             return back()->with('error', 'Cannot delete medicine because it is referenced in purchase invoices.');
         }
 
-        if (\DB::table('purchase_requisitions')->where('medicine_id', $medicine->id)->exists()) {
+        if (\DB::table('purchase_requisition_items')->where('medicine_id', $medicine->id)->exists()) {
             return back()->with('error', 'Cannot delete medicine because it is referenced in purchase requisitions.');
         }
 
@@ -332,14 +332,14 @@ class MedicineController extends Controller
             return back()->with('error', 'Cannot delete medicine because it is referenced in inpatient medication schedules.');
         }
 
-        if (\DB::table('supplier_returns')->where('medicine_id', $medicine->id)->exists()) {
+        if (\DB::table('supplier_return_items')->where('medicine_id', $medicine->id)->exists()) {
             return back()->with('error', 'Cannot delete medicine because it is referenced in supplier returns.');
         }
 
         // Check if linked inventory item has active stock or stock movement history
         $linkedInvItem = \DB::table('inv_items')->where('medicine_id', $medicine->id)->first();
         if ($linkedInvItem) {
-            $hasStock = \DB::table('inv_warehouse_stocks')->where('item_id', $linkedInvItem->id)->where('quantity', '>', 0)->exists();
+            $hasStock = \DB::table('inv_warehouse_stock')->where('item_id', $linkedInvItem->id)->where('quantity', '>', 0)->exists();
             $hasMovements = \DB::table('inv_stock_movements')->where('item_id', $linkedInvItem->id)->exists();
             if ($hasStock || $hasMovements) {
                 return back()->with('error', 'Cannot delete medicine because its linked inventory item has active stock or movement history.');

@@ -28,9 +28,7 @@ class SalaryAdvanceController extends Controller
         // All COA-Only General Ledger accounts (for Advance Asset Account selection)
         $assetAccounts = Account::withoutGlobalScope('payment_methods_only')
             ->where('is_coa_only', true)
-            ->where(function ($q) {
-                $q->where('is_active', true)->orWhereNull('is_active');
-            })
+            ->selectableActive()
             ->orderBy('code')
             ->get();
 
@@ -40,9 +38,7 @@ class SalaryAdvanceController extends Controller
                 $q->where('account_type', 'asset')
                   ->orWhere('type', 'asset');
             })
-            ->where(function ($q) {
-                $q->where('is_active', true)->orWhereNull('is_active');
-            })
+            ->selectableActive()
             ->whereIn('code', ['101001', '101002', '101003', '101004', '101005'])
             ->orderBy('code')
             ->get();
@@ -106,18 +102,14 @@ class SalaryAdvanceController extends Controller
             // Source accounts (Cash / Bank / E-Dahab — non-COA payment accounts)
             $sourceAccounts = Account::withoutGlobalScope('payment_methods_only')
                 ->where('is_coa_only', false)
-                ->where(function ($q) {
-                    $q->where('is_active', true)->orWhereNull('is_active');
-                })
+                ->selectableActive()
                 ->orderBy('name')
                 ->get();
 
             // Advance asset accounts (COA-only — Debit side receivable)
             $assetAccounts = Account::withoutGlobalScope('payment_methods_only')
                 ->where('is_coa_only', true)
-                ->where(function ($q) {
-                    $q->where('is_active', true)->orWhereNull('is_active');
-                })
+                ->selectableActive()
                 ->orderBy('code')
                 ->get();
 
@@ -171,8 +163,26 @@ class SalaryAdvanceController extends Controller
             }
 
             $request->validate([
-                'account_id'         => 'required|exists:accounts,id',
-                'advance_account_id' => 'required|exists:accounts,id',
+                'account_id'         => [
+                    'required',
+                    'exists:accounts,id',
+                    function ($attribute, $value, $fail) {
+                        $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                        if ($acc && !$acc->isOperationalActive()) {
+                            $fail("The selected source account is {$acc->status} and cannot be used.");
+                        }
+                    },
+                ],
+                'advance_account_id' => [
+                    'required',
+                    'exists:accounts,id',
+                    function ($attribute, $value, $fail) {
+                        $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                        if ($acc && !$acc->isOperationalActive()) {
+                            $fail("The selected advance asset account is {$acc->status} and cannot be used.");
+                        }
+                    },
+                ],
             ]);
 
             try {
@@ -363,8 +373,26 @@ class SalaryAdvanceController extends Controller
         }
 
         $request->validate([
-            'account_id'         => 'required|exists:accounts,id',
-            'advance_account_id' => 'required|exists:accounts,id',
+            'account_id'         => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected source account is {$acc->status} and cannot be used.");
+                    }
+                },
+            ],
+            'advance_account_id' => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected advance asset account is {$acc->status} and cannot be used.");
+                    }
+                },
+            ],
         ], [
             'account_id.required'         => 'Please select the Source Account (Cash/Bank to pay from).',
             'advance_account_id.required' => 'Please select the Advance Asset Account (to record the receivable).',

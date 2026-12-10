@@ -124,6 +124,7 @@ class UserController extends Controller
             'role' => $request->role,
             'default_landing_page' => $request->default_landing_page ?: null,
             'password' => Hash::make($request->password),
+            'must_change_password' => $request->password === 'password' || $request->boolean('must_change_password'),
             'status' => 1,
         ]);
 

@@ -187,10 +187,11 @@
                 </h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
-            <form action="{{ route('pharmacy_sales.store') }}" method="POST" id="modalSaleForm">
+            <form action="{{ route('pharmacy_sales.store') }}" method="POST" id="modalSaleForm" data-discount-limit="{{ $userDiscountLimitPercent ?? 'null' }}">
                 @csrf
                 <input type="hidden" name="patient_id" id="modal_patient_id">
                 <input type="hidden" name="prescription_id" id="modal_prescription_id" value="">
+                <input type="hidden" name="confirm_discount_approval" id="modal_confirm_discount_approval" value="0">
 
                 <div class="modal-body p-4">
                     <div class="row g-3 mb-4">
@@ -251,6 +252,16 @@
                                 <div class="col-md-4">
                                     <label class="form-label small fw-bold text-muted mb-1">Discount ($)</label>
                                     <input type="number" step="0.01" name="discount" id="modalDiscountInput" class="form-control form-control-sm" value="0" min="0">
+                                </div>
+                                <div class="col-md-4" id="modalDiscountAccountGroup" style="display:none;">
+                                    <label class="form-label small fw-bold text-muted mb-1">Discount Account</label>
+                                    <select name="discount_account_id" id="modalDiscountAccountId" class="form-select form-select-sm">
+                                        <option value="">— Select GL Account —</option>
+                                        @foreach($discountAccounts ?? [] as $dAcc)
+                                            <option value="{{ $dAcc->id }}">{{ $dAcc->name }} ({{ $dAcc->code ?? 'Acc' }})</option>
+                                        @endforeach
+                                    </select>
+                                    <div class="form-text text-muted" style="font-size:0.72rem;">GL account charged for this discount.</div>
                                 </div>
                                 <div class="col-md-4">
                                     <div class="form-check form-switch mb-1">
@@ -561,17 +572,36 @@ $(document).ready(function() {
         $('#modalGrandTotal').text('$' + grandTotal.toFixed(2));
         $('#modalOutstandingBalanceDisplay').text('$' + outstanding.toFixed(2));
 
+        // Show/hide Discount Account dropdown based on whether discount > 0
+        if (discount > 0) {
+            $('#modalDiscountAccountGroup').show();
+            $('#modalDiscountAccountId').attr('required', 'true');
+        } else {
+            $('#modalDiscountAccountGroup').hide();
+            $('#modalDiscountAccountId').removeAttr('required').val('');
+        }
+
         modalToggleAccountDropdown();
+    }
+
+    let modalApprovalConfirmed = false;
+    let modalAjaxInFlight = false;
+
+    function resetModalDiscountConfirmation() {
+        modalApprovalConfirmed = false;
+        $('#modal_confirm_discount_approval').val('0');
     }
 
     // Modal Add Medicine Row click
     $('#modalAddMedicine').on('click', function() {
+        resetModalDiscountConfirmation();
         addModalMedicineRow();
     });
 
     // Remove row click
     $(document).on('click', '.modal-remove-row-btn', function() {
         $(this).closest('.modal-medicine-row').remove();
+        resetModalDiscountConfirmation();
         modalRecalculate();
     });
 
@@ -581,10 +611,14 @@ $(document).ready(function() {
         const selectedOpt = $(this).find('option:selected');
         const price = parseFloat(selectedOpt.data('price') || 0);
         row.find('.modal-price-input').val(price.toFixed(2));
+        resetModalDiscountConfirmation();
         modalRecalculate();
     });
 
     $(document).on('input change keyup', '.modal-qty-input, .modal-price-input, #modalDiscountInput, #modalApplyTax, #modalTaxPercentInput, #modalAmountPaidInput', function() {
+        if (!$(this).is('#modalApplyTax, #modalTaxPercentInput, #modalAmountPaidInput')) {
+            resetModalDiscountConfirmation();
+        }
         modalRecalculate();
     });
 
@@ -614,6 +648,16 @@ $(document).ready(function() {
         $('#modal_prescribed_text').text(rxMedicines || 'None');
         $('#modal-medicine-rows').empty();
         modalRowIndex = 0;
+
+        // Reset billing fields & approval confirmation on each open
+        resetModalDiscountConfirmation();
+        modalAjaxInFlight = false;
+        $('#modalDiscountInput').val(0);
+        $('#modalDiscountAccountId').val('');
+        $('#modalDiscountAccountGroup').hide();
+        $('#modalAmountPaidInput').val(0);
+        $('#modalApplyTax').prop('checked', false);
+        modalToggleTaxInput();
 
         // Default to the prescription's current status when the modal opens
         $('#modal_prescription_status').val(prescriptionStatus || 'active');
@@ -683,32 +727,182 @@ $(document).ready(function() {
     // Initialize on load
     modalToggleTaxInput();
 
-    // Intercept sale form submission to also update prescription status
+    function getModalSaleSubtotal() {
+        let subtotal = 0;
+        $('#modal-medicine-rows .modal-medicine-row').each(function() {
+            const qty = parseFloat($(this).find('.modal-qty-input').val()) || 0;
+            const price = parseFloat($(this).find('.modal-price-input').val()) || 0;
+            subtotal += (qty * price);
+        });
+        if (subtotal <= 0) {
+            $('#modal-medicine-rows .modal-row-subtotal').each(function() {
+                subtotal += parseFloat($(this).text().replace(/[^0-9.]/g, '')) || 0;
+            });
+        }
+        if (subtotal <= 0) {
+            subtotal = parseFloat($('#modalSubTotalDisplay').text().replace(/[^0-9.]/g, '')) || 0;
+        }
+        return subtotal;
+    }
+
+    function showModalApprovalDialog(discountAmount, pct, limitText, onConfirm, onCancel) {
+        const limitPhrase = (limitText !== null && limitText !== undefined && limitText !== '')
+            ? ` exceeds your authorized limit of <strong>${limitText}%</strong>`
+            : ' requires manager approval';
+
+        Swal.fire({
+            icon: 'warning',
+            title: 'Discount Exceeds Your Authorization',
+            html: `The entered discount of <strong>$${parseFloat(discountAmount).toFixed(2)} (${parseFloat(pct).toFixed(1)}%)</strong>${limitPhrase}.<br><br>Submitting will place this sale in <em>Pending Manager Approval</em> status. No stock will be deducted until a manager approves.`,
+            showCancelButton: true,
+            confirmButtonText: '<i class="fa-solid fa-paper-plane me-1"></i> Submit for Approval',
+            cancelButtonText: '<i class="fa-solid fa-arrow-left me-1"></i> Go Back / Correct Discount',
+            confirmButtonColor: '#1976d2',
+            cancelButtonColor: '#6c757d',
+            reverseButtons: false,
+            allowOutsideClick: false,
+        }).then(function(result) {
+            if (result.isConfirmed) {
+                $('#modal_confirm_discount_approval').val('1');
+                modalApprovalConfirmed = true;
+                if (typeof onConfirm === 'function') onConfirm();
+            } else {
+                resetModalDiscountConfirmation();
+                if (typeof onCancel === 'function') onCancel();
+            }
+        });
+    }
+
+    function submitModalSaleAjax(form, approvalRetryDone = false) {
+        if (modalAjaxInFlight) return;
+        modalAjaxInFlight = true;
+
+        $.ajax({
+            url: form.attr('action'),
+            type: 'POST',
+            data: form.serialize(),
+            headers: {
+                'Accept': 'application/json'
+            },
+            success: function() {
+                modalAjaxInFlight = false;
+                window.location.href = window.location.href;
+            },
+            error: function(xhr) {
+                modalAjaxInFlight = false;
+                const resp = xhr.responseJSON || null;
+
+                if (xhr.status === 422 && resp && resp.requires_approval_confirmation) {
+                    if (approvalRetryDone) {
+                        resetModalDiscountConfirmation();
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'Approval Confirmation Failed',
+                            text: resp.message || 'Unable to confirm discount approval submission.',
+                            confirmButtonColor: '#d32f2f'
+                        });
+                        return;
+                    }
+
+                    const limitAttr = form.attr('data-discount-limit');
+                    const limitText = (limitAttr !== undefined && limitAttr !== null && limitAttr !== '' && limitAttr !== 'null') ? limitAttr : '';
+                    showModalApprovalDialog(
+                        resp.discount_amount || 0,
+                        resp.discount_percent || 0,
+                        limitText,
+                        function() {
+                            submitModalSaleAjax(form, true);
+                        }
+                    );
+                    return;
+                }
+
+                if (xhr.status === 422 && resp && resp.errors) {
+                    const errHtml = Object.values(resp.errors).flat().join('<br>');
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Validation Error',
+                        html: errHtml,
+                        confirmButtonColor: '#d32f2f'
+                    });
+                    return;
+                }
+
+                if (resp && resp.message) {
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Error',
+                        text: resp.message,
+                        confirmButtonColor: '#d32f2f'
+                    });
+                    return;
+                }
+
+                // Fallback for non-JSON error responses when confirmation is not pending
+                form.off('submit').submit();
+            }
+        });
+    }
+
+    // Intercept sale form submission for over-limit discount confirmation & prescription status update
     $('#modalSaleForm').on('submit', function(e) {
+        const form = $(this);
         const prescriptionId = $('#modal_prescription_id').val();
         const newStatus = $('#modal_prescription_status').val();
+
+        modalRecalculate();
+
+        const limitAttr = form.attr('data-discount-limit');
+        const limitPct = (limitAttr !== undefined && limitAttr !== null && limitAttr !== '' && limitAttr !== 'null')
+            ? parseFloat(limitAttr)
+            : null;
+        const discount = parseFloat($('#modalDiscountInput').val()) || 0;
+        const subtotal = getModalSaleSubtotal();
+
+        if (limitPct !== null && discount > 0 && subtotal > 0) {
+            const pct = Math.round(((discount / subtotal) * 100) * 100) / 100;
+            if (pct > limitPct) {
+                if (!modalApprovalConfirmed && $('#modal_confirm_discount_approval').val() !== '1') {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+
+                    showModalApprovalDialog(
+                        discount,
+                        pct,
+                        limitPct,
+                        function() {
+                            if (prescriptionId && newStatus) {
+                                submitModalSaleAjax(form, false);
+                            } else {
+                                form[0].submit();
+                            }
+                        }
+                    );
+                    return;
+                }
+            } else {
+                resetModalDiscountConfirmation();
+            }
+        } else {
+            resetModalDiscountConfirmation();
+        }
 
         // If a prescription is linked and a status was chosen, submit via AJAX and reload the prescriptions page to see status change immediately
         if (prescriptionId && newStatus) {
             e.preventDefault();
-            const form = $(this);
-
-            $.ajax({
-                url: form.attr('action'),
-                type: 'POST',
-                data: form.serialize(),
-                success: function(response) {
-                    // Redirect to refresh table since status was updated on backend
-                    window.location.href = window.location.href;
-                },
-                error: function(xhr) {
-                    // If sale fails, redirect back normally for error display
-                    form.off('submit').submit();
-                }
-            });
+            submitModalSaleAjax(form, false);
         }
         // else: normal form submit (no prescription or no status change)
     });
+
+    @if(session('requires_approval_confirmation'))
+    Swal.fire({
+        icon: 'warning',
+        title: 'Discount Approval Required',
+        text: @json(session('requires_approval_confirmation.message') ?? 'The entered discount requires manager approval.'),
+        confirmButtonColor: '#1976d2'
+    });
+    @endif
 
     /**
      * Page-specific reusable DataTables initializer for Prescriptions.

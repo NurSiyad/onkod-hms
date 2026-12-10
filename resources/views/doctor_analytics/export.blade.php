@@ -150,5 +150,6 @@
     No records were created or modified to generate this report. Data sourced directly from appointments, billing, lab reports, and radiology requests tables.
 </div>
 
+@include('layouts.partials.browser_protection')
 </body>
 </html>

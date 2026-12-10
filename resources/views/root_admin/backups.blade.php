@@ -379,7 +379,7 @@
 
                             <div class="alert alert-success small mb-3">
                                 <i class="fa-solid fa-shield-halved me-1"></i>
-                                <strong>Master Data Preserved (Always):</strong> Users, Staff, Roles, Permissions, Departments, Warehouses, Chart of Accounts, Fiscal Years, Cost Centers, Settings, and all ERP configuration.
+                                <strong>Master Data Preserved (Always):</strong> Users, Staff, Roles, Permissions, Departments, Warehouses, Chart of Accounts, Fiscal Years, Cost Centers, Insurance Providers & Plans, Discount Limits, Settings, and all ERP configuration.
                             </div>
 
                             <form action="{{ route('root_admin.backups.reset_transactions') }}" method="POST" id="resetTransactionsForm" autocomplete="off">
@@ -529,6 +529,18 @@
                                     </div>
                                 </div>
 
+                                {{-- Discount Control & Insurance --}}
+                                <div class="col-12 mb-2">
+                                    <div class="px-2 py-1 rounded" style="background:#eef2ff">
+                                        <span class="small fw-semibold d-block mb-1" style="color:#4f46e5">🛡️ Discount Control & Insurance</span>
+                                        <div class="row g-1 small text-muted">
+                                            @foreach(['Discount Requests','Insurance Claims','Insurance Claim Remittances','Patient Insurance Cards'] as $i)
+                                            <div class="col-6"><span class="text-danger me-1">✕</span>{{ $i }}</div>
+                                            @endforeach
+                                        </div>
+                                    </div>
+                                </div>
+
                                 {{-- Procurement & Inventory --}}
                                 <div class="col-12 mb-2">
                                     <div class="px-2 py-1 rounded" style="background:#f0f8ff">
@@ -577,6 +589,7 @@
                                     'Units','Lab Test Masters','Radiology Services','Blood Types','OT Setup','Nursing Setup',
                                     'Chart of Accounts','Fiscal Years','Cost Centers','Inventory Items Master','Warehouses',
                                     'Asset Categories','System Configuration','Report Templates','Footer & Header Settings',
+                                    'Insurance Providers','Insurance Organizations','Insurance Plans','Discount Role Limits',
                                 ] as $safe)
                                 <div class="col-6 text-success">
                                     <span class="me-1">✓</span> {{ $safe }}

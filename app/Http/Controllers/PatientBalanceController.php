@@ -22,20 +22,34 @@ class PatientBalanceController extends Controller
         $search   = $request->get('search');
 
         // Subquery for bills totals per patient
+        // Exclude cancelled bills. For pending_approval bills: exclude brand-new draft bills
+        // (paid_amount == 0), but include bills with legitimate prior payments (paid_amount > 0)
+        // so their original invoice and collected payments remain accurately reflected in AR.
         $billsSub = DB::table('bills')
+            ->whereNotIn('payment_status', ['cancelled', 'rejected'])
+            ->where(function ($q) {
+                $q->where('payment_status', '!=', 'pending_approval')
+                  ->orWhere('paid_amount', '>', 0);
+            })
             ->select('patient_id',
                 DB::raw('COUNT(id) as total_bills'),
-                DB::raw('SUM(total) as bills_billed'),
-                DB::raw('SUM(paid_amount) as bills_paid')
+                DB::raw('SUM(CASE WHEN is_insured = 1 THEN patient_copay ELSE total END) as bills_billed'),
+                DB::raw('SUM(paid_amount) as bills_paid'),
+                DB::raw('SUM(CASE WHEN is_insured = 1 THEN GREATEST(0, patient_copay - paid_amount) ELSE GREATEST(0, total - paid_amount) END) as bills_outstanding')
             );
         if ($dateFrom) { $billsSub->whereDate('created_at', '>=', $dateFrom); }
         if ($dateTo)   { $billsSub->whereDate('created_at', '<=', $dateTo); }
         $billsSub->groupBy('patient_id');
 
         // Subquery for pharmacy sales totals per patient
+        // Exclude pending_approval sales (discount not yet approved) and cancelled sales.
         $pharmSub = DB::table('pharmacy_sales')
             ->where(function($q) {
-                $q->whereNull('status')->orWhere('status', '!=', 'cancelled');
+                $q->whereNull('status')
+                  ->orWhere(function($q2) {
+                      $q2->where('status', '!=', 'cancelled')
+                         ->where('status', '!=', 'pending_approval');
+                  });
             })
             ->select('patient_id',
                 DB::raw('COUNT(id) as total_pharmacy_sales'),
@@ -73,7 +87,7 @@ class PatientBalanceController extends Controller
                 DB::raw('COALESCE(b.total_bills, 0) + COALESCE(p.total_pharmacy_sales, 0) as total_bills'),
                 DB::raw('COALESCE(b.bills_billed, 0) + (COALESCE(p.pharmacy_billed, 0) - COALESCE(r.pharmacy_returned, 0)) as total_billed'),
                 DB::raw('COALESCE(b.bills_paid, 0) + (COALESCE(p.pharmacy_paid, 0) - COALESCE(r.pharmacy_refunded, 0)) as total_paid'),
-                DB::raw('(COALESCE(b.bills_billed, 0) + (COALESCE(p.pharmacy_billed, 0) - COALESCE(r.pharmacy_returned, 0))) - (COALESCE(b.bills_paid, 0) + (COALESCE(p.pharmacy_paid, 0) - COALESCE(r.pharmacy_refunded, 0))) as outstanding'),
+                DB::raw('COALESCE(b.bills_outstanding, 0) + ((COALESCE(p.pharmacy_billed, 0) - COALESCE(r.pharmacy_returned, 0)) - (COALESCE(p.pharmacy_paid, 0) - COALESCE(r.pharmacy_refunded, 0))) as outstanding'),
             ]);
 
         // Optional search by ID, name, or phone
@@ -112,17 +126,35 @@ class PatientBalanceController extends Controller
         $dateFrom = $request->get('date_from');
         $dateTo   = $request->get('date_to');
 
-        // Fetch all bills for this patient
+        // Fetch all financially-settled bills for this patient.
+        // Exclude cancelled bills. For pending_approval bills: exclude brand-new draft bills
+        // (paid_amount == 0), but include bills with legitimate prior payments (paid_amount > 0)
+        // so their invoice debit matches prior payment credits in the running balance ledger.
         $bills = Bill::where('patient_id', $patientId)
+            ->whereNotIn('payment_status', ['cancelled', 'rejected'])
+            ->where(function ($q) {
+                $q->where('payment_status', '!=', 'pending_approval')
+                  ->orWhere('paid_amount', '>', 0);
+            })
             ->orderBy('created_at')
             ->get();
 
         $billIds = $bills->pluck('id')->toArray();
 
-        // Fetch all pharmacy sales for this patient (excluding cancelled)
+        // Also collect ALL bill IDs (including pending_approval/cancelled) for payment-entry lookup.
+        // This ensures that any AccountTransaction payments posted against a bill *before* it entered
+        // pending_approval remain visible in the ledger as legitimate credits.
+        $allBillIds = Bill::where('patient_id', $patientId)->pluck('id')->toArray();
+
+        // Fetch all financially-settled pharmacy sales for this patient.
+        // Exclude pending_approval sales (discount not yet approved) and cancelled sales.
         $pharmacySales = \App\Models\PharmacySale::where('patient_id', $patientId)
             ->where(function($q) {
-                $q->whereNull('status')->orWhere('status', '!=', 'cancelled');
+                $q->whereNull('status')
+                  ->orWhere(function($q2) {
+                      $q2->where('status', '!=', 'cancelled')
+                         ->where('status', '!=', 'pending_approval');
+                  });
             })
             ->orderBy('created_at')
             ->get();
@@ -133,13 +165,17 @@ class PatientBalanceController extends Controller
         $ledger = collect();
 
         foreach ($bills as $bill) {
+            $patientCharge = $bill->is_insured ? (float)$bill->patient_copay : (float)$bill->total;
+            $desc = $bill->is_insured
+                ? 'Bill raised — Patient Responsibility (Insured; Gross: $' . number_format((float)$bill->total, 2) . ', Insurer: $' . number_format((float)$bill->insurer_share, 2) . ')'
+                : 'Bill raised for services rendered';
             $ledger->push([
                 'date'        => $bill->created_at,
                 'type'        => 'Invoice',
                 'service'     => $bill->admission_id ? 'Admission / IPD' : ($bill->appointment_id ? 'Consultation' : 'General Bill'),
                 'reference'   => $bill->bill_number,
-                'description' => 'Bill raised for services rendered',
-                'debit'       => (float) $bill->total,
+                'description' => $desc,
+                'debit'       => $patientCharge,
                 'credit'      => 0.00,
                 'bill_id'     => $bill->id,
             ]);
@@ -159,8 +195,9 @@ class PatientBalanceController extends Controller
             ]);
         }
 
-        // Bill Payment entries
-        $billPayments = AccountTransaction::whereIn('reference_id', $billIds)
+        // Bill Payment entries – query against ALL bill IDs to preserve payment history
+        // even for bills that temporarily entered pending_approval before this ledger was generated.
+        $billPayments = AccountTransaction::whereIn('reference_id', $allBillIds)
             ->where('reference_type', Bill::class)
             ->orderBy('created_at')
             ->get();
@@ -275,17 +312,21 @@ class PatientBalanceController extends Controller
         $netPharmacyBilled   = max(0, $pharmacySales->sum('total_amount') - $patientReturnsTotal);
         $netPharmacyPaid     = max(0, $pharmacySales->sum('paid_amount') - $patientRefundsTotal);
 
+        $billBilledFn = fn($b) => $b->is_insured ? (float)$b->patient_copay : (float)$b->total;
+        $billsPatientBilled = $bills->sum($billBilledFn);
+        $billsPatientOutstanding = $bills->sum(fn($b) => $b->patient_balance);
+
         $breakdown = [
-            'consultation' => max(0, $bills->whereNotNull('appointment_id')->sum('total') - $bills->whereNotNull('appointment_id')->sum('paid_amount')),
-            'admission'    => max(0, $bills->whereNotNull('admission_id')->sum('total') - $bills->whereNotNull('admission_id')->sum('paid_amount')),
+            'consultation' => round($bills->whereNotNull('appointment_id')->sum(fn($b) => $b->patient_balance), 2),
+            'admission'    => round($bills->whereNotNull('admission_id')->sum(fn($b) => $b->patient_balance), 2),
             'pharmacy'     => max(0, $netPharmacyBilled - $netPharmacyPaid),
-            'other_bills'  => max(0, $bills->whereNull('appointment_id')->whereNull('admission_id')->sum('total') - $bills->whereNull('appointment_id')->whereNull('admission_id')->sum('paid_amount')),
+            'other_bills'  => round($bills->whereNull('appointment_id')->whereNull('admission_id')->sum(fn($b) => $b->patient_balance), 2),
         ];
 
         $patientSummary = [
-            'total_billed' => $bills->sum('total') + $netPharmacyBilled,
-            'total_paid'   => $bills->sum('paid_amount') + $netPharmacyPaid,
-            'outstanding'  => max(0, ($bills->sum('total') + $netPharmacyBilled) - ($bills->sum('paid_amount') + $netPharmacyPaid)),
+            'total_billed' => round($billsPatientBilled + $netPharmacyBilled, 2),
+            'total_paid'   => round($bills->sum('paid_amount') + $netPharmacyPaid, 2),
+            'outstanding'  => round($billsPatientOutstanding + max(0, $netPharmacyBilled - $netPharmacyPaid), 2),
             'breakdown'    => $breakdown,
         ];
 

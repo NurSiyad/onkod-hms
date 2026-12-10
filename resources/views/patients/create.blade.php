@@ -25,15 +25,10 @@
             <form action="{{ route('patients.store') }}" method="POST">
                 @csrf
                 <div class="row g-4">
-                    <div class="col-md-6">
-                        <label class="form-label fw-bold">First Name <span class="text-danger">*</span></label>
-                        <input type="text" name="first_name" class="form-control @error('first_name') is-invalid @enderror" value="{{ old('first_name') }}" required placeholder="e.g. Jane">
+                    <div class="col-md-12">
+                        <label class="form-label fw-bold">Full Name <span class="text-danger">*</span></label>
+                        <input type="text" name="first_name" class="form-control @error('first_name') is-invalid @enderror" value="{{ old('first_name') }}" required placeholder="e.g. Jane Doe">
                         @error('first_name')<div class="invalid-feedback">{{ $message }}</div>@enderror
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label fw-bold">Last Name <span class="text-danger">*</span></label>
-                        <input type="text" name="last_name" class="form-control @error('last_name') is-invalid @enderror" value="{{ old('last_name') }}" required placeholder="e.g. Doe">
-                        @error('last_name')<div class="invalid-feedback">{{ $message }}</div>@enderror
                     </div>
                     <div class="col-md-6">
                         <label class="form-label fw-bold">Email Address</label>

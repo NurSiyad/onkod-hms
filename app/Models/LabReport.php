@@ -13,8 +13,19 @@ class LabReport extends Model
     protected $fillable = [
         'patient_id', 'staff_id', 'appointment_id', 'admission_id',
         'lab_test_id', 'test_date', 'result_summary', 'doctor_notes', 'conclusion', 'recommendation', 'status',
+        'is_released', 'released_at', 'released_by',
         'report_file', 'created_by', 'bill_id'
     ];
+
+    protected $casts = [
+        'is_released' => 'boolean',
+        'released_at' => 'datetime',
+    ];
+
+    public function releaser()
+    {
+        return $this->belongsTo(User::class, 'released_by');
+    }
 
     public function bill()
     {

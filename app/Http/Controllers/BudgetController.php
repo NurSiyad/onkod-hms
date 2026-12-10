@@ -41,7 +41,7 @@ class BudgetController extends Controller
         $fiscalYears  = ErpFiscalYear::orderByDesc('start_date')->get();
         $costCenters  = CostCenter::where('is_active', true)->orderBy('name')->get();
         $accounts     = Account::withoutGlobalScope('payment_methods_only')
-            ->where('is_active', true)->orderBy('code')->get();
+            ->selectableActive()->orderBy('code')->get();
 
         return view('finance.budgets.create', compact('fiscalYears', 'costCenters', 'accounts'));
     }
@@ -59,7 +59,16 @@ class BudgetController extends Controller
             'cost_center_id' => 'nullable|exists:fin_cost_centers,id',
             'notes'          => 'nullable|string',
             'lines'          => 'required|array|min:1',
-            'lines.*.account_id'       => 'required|exists:accounts,id',
+            'lines.*.account_id'       => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("Budget account {$acc->code} is {$acc->status} and cannot be budgeted.");
+                    }
+                },
+            ],
             'lines.*.budgeted_amount'  => 'required|numeric|min:0',
             'lines.*.description'      => 'nullable|string',
         ]);
@@ -133,7 +142,7 @@ class BudgetController extends Controller
         $fiscalYears = ErpFiscalYear::orderByDesc('start_date')->get();
         $costCenters = CostCenter::where('is_active', true)->orderBy('name')->get();
         $accounts    = Account::withoutGlobalScope('payment_methods_only')
-            ->where('is_active', true)->orderBy('code')->get();
+            ->selectableActive()->orderBy('code')->get();
         $budget->load('lines');
 
         return view('finance.budgets.edit', compact('budget', 'fiscalYears', 'costCenters', 'accounts'));
@@ -151,7 +160,16 @@ class BudgetController extends Controller
             'start_date' => 'required|date',
             'end_date'   => 'required|date|after:start_date',
             'lines'      => 'required|array|min:1',
-            'lines.*.account_id'      => 'required|exists:accounts,id',
+            'lines.*.account_id'      => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("Budget account {$acc->code} is {$acc->status} and cannot be budgeted.");
+                    }
+                },
+            ],
             'lines.*.budgeted_amount' => 'required|numeric|min:0',
         ]);
 

@@ -14,7 +14,7 @@ class StaffController extends Controller
 {
     public function index()
     {
-        $staffMembers = Staff::with(['department', 'user'])->latest()->get();
+        $staffMembers = Staff::with(['department', 'user'])->latest('id')->get();
         return view('staff.index', compact('staffMembers'));
     }
 
@@ -33,7 +33,7 @@ class StaffController extends Controller
     {
         $request->validate([
             'first_name'        => 'required|string|max:255',
-            'last_name'         => 'required|string|max:255',
+            'last_name'         => 'nullable|string|max:255',
             'email'             => 'nullable|email|unique:staff,email',
             'phone'             => 'nullable|string|max:50|regex:/^[0-9+\-\s\(\)]+$/',
             'designation'       => 'required|string',
@@ -47,6 +47,9 @@ class StaffController extends Controller
             'late_grace_period' => 'nullable|integer|min:0|max:180',
             'has_system_access' => 'boolean',
         ]);
+
+        $fullName = trim($request->first_name);
+        $lastNameVal = $request->filled('last_name') ? trim($request->last_name) : '';
 
         $userId = null;
         if ($request->has_system_access && $request->email) {
@@ -63,9 +66,10 @@ class StaffController extends Controller
             }
 
             $user = User::create([
-                'name'     => $request->first_name . ' ' . $request->last_name,
+                'name'     => $fullName . ($lastNameVal !== '' ? ' ' . $lastNameVal : ''),
                 'email'    => $request->email,
                 'password' => Hash::make('password'), // Default password
+                'must_change_password' => true,
                 'role'     => $roleSlug,
                 'phone'    => $request->phone,
             ]);
@@ -80,8 +84,8 @@ class StaffController extends Controller
             Staff::class,
             [
                 'user_id'           => $userId,
-                'first_name'        => $request->first_name,
-                'last_name'         => $request->last_name,
+                'first_name'        => $fullName,
+                'last_name'         => $lastNameVal,
                 'email'             => $request->email,
                 'phone'             => $request->phone,
                 'designation'       => $request->designation,
@@ -123,7 +127,7 @@ class StaffController extends Controller
     {
         $request->validate([
             'first_name'       => 'required|string|max:255',
-            'last_name'        => 'required|string|max:255',
+            'last_name'        => 'nullable|string|max:255',
             'email'            => 'nullable|email|unique:staff,email,'.$staff->id,
             'phone'            => 'nullable|string|max:50|regex:/^[0-9+\-\s\(\)]+$/',
             'designation'      => 'required|string',
@@ -136,6 +140,9 @@ class StaffController extends Controller
             'new_password'     => 'nullable|string|min:8|confirmed',
         ]);
 
+        $fullName = trim($request->first_name);
+        $lastNameVal = $request->filled('last_name') ? trim($request->last_name) : '';
+
         $hasAccess = $request->boolean('has_system_access');
         $status    = $request->input('status', 1);
 
@@ -144,8 +151,8 @@ class StaffController extends Controller
         }
 
         $staff->update([
-            'first_name'        => $request->first_name,
-            'last_name'         => $request->last_name,
+            'first_name'        => $fullName,
+            'last_name'         => $lastNameVal,
             'email'             => $request->email,
             'phone'             => $request->phone,
             'designation'       => $request->designation,
@@ -181,7 +188,7 @@ class StaffController extends Controller
                 }
 
                 $updates = [
-                    'name'   => $request->first_name . ' ' . $request->last_name,
+                    'name'   => $fullName . ($lastNameVal !== '' ? ' ' . $lastNameVal : ''),
                     'email'  => $request->email,
                     'role'   => $newRole,
                     'status' => 1,
@@ -203,7 +210,7 @@ class StaffController extends Controller
 
                 // Create new user account
                 $user = User::create([
-                    'name'     => $request->first_name . ' ' . $request->last_name,
+                    'name'     => $fullName . ($lastNameVal !== '' ? ' ' . $lastNameVal : ''),
                     'email'    => $request->email,
                     'password' => Hash::make($request->new_password ?? 'password'),
                     'role'     => $roleSlug,

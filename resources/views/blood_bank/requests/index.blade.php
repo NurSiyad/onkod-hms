@@ -46,7 +46,7 @@
                             <th>Priority</th>
                             <th>Request Date</th>
                             <th>Status</th>
-                            @if(auth()->user()->canShowAnyAction('blood_bank.view', 'blood_bank.create', 'blood_bank.delete'))
+                            @if(auth()->user()->canShowAnyAction('blood_bank.view', 'blood_bank.delete'))
                             <th class="text-end pe-4">Actions</th>
                             @endif
                         </tr>
@@ -62,7 +62,7 @@
                             <td>{!! $req->priority_badge !!}</td>
                             <td>{{ $req->request_date->format('M d, Y') }}</td>
                             <td>{!! $req->status_badge !!}</td>
-                            @if(auth()->user()->canShowAnyAction('blood_bank.view', 'blood_bank.create', 'blood_bank.delete'))
+                            @if(auth()->user()->canShowAnyAction('blood_bank.view', 'blood_bank.delete'))
                             <td class="text-end pe-4">
                                 <div class="btn-group">
                                     @if(auth()->user()->canShowAction('blood_bank.view'))
@@ -84,7 +84,7 @@
                         </tr>
                         @empty
                         <tr>
-                            <td colspan="{{ auth()->user()->canShowAnyAction('blood_bank.view', 'blood_bank.create', 'blood_bank.delete') ? 9 : 8 }}" class="text-center text-muted py-5">No blood requests logged. Click 'Request Blood' to add one.</td>
+                            <td colspan="{{ auth()->user()->canShowAnyAction('blood_bank.view', 'blood_bank.delete') ? 9 : 8 }}" class="text-center text-muted py-5">No blood requests logged. Click 'Request Blood' to add one.</td>
                         </tr>
                         @endforelse
                     </tbody>

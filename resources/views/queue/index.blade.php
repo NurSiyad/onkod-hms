@@ -66,8 +66,14 @@
                             <th>Radiology</th>
                             <th>Prescription</th>
                             <th>Status</th>
-                            @if(auth()->user()->canShowAnyAction('appointments.start', 'appointments.complete', 'appointments.cancel', 'billing.create', 'prescriptions.create', 'lab_reports.create', 'radiology.create'))
-                            <th class="text-end pe-4" style="width: 220px; min-width: 220px;">Quick Actions</th>
+                            @php
+                                $qHeaderUser = auth()->user();
+                                $canShowQueueReleaseCol = ($qHeaderUser->isRootAdmin() || $qHeaderUser->isAdmin() || $qHeaderUser->isReceptionist())
+                                    && !$qHeaderUser->isDoctor()
+                                    && (!$qHeaderUser->isLabTechnician() || !$qHeaderUser->isRadiologyTechnician());
+                            @endphp
+                            @if($qHeaderUser->canShowAnyAction('appointments.start', 'appointments.complete', 'appointments.cancel', 'billing.create', 'prescriptions.create', 'lab_reports.create', 'radiology.create') || $canShowQueueReleaseCol)
+                            <th class="text-end pe-4" style="width: 260px; min-width: 260px;">Quick Actions</th>
                             @endif
                         </tr>
                     </thead>
@@ -79,6 +85,7 @@
         </div>
     </div>
 
+    @if(auth()->user()->isRootAdmin() || (auth()->user()->hasPermission('emergency.view') && auth()->user()->canShowAction('queue.emergency_cases')))
     <!-- Separate Emergency Cases Queue (#35) -->
     <div class="card shadow-sm border-0 rounded-3 mb-4">
         <div class="card-header bg-white py-3 border-0 d-flex justify-content-between align-items-center">
@@ -160,6 +167,7 @@
             @endif
         </div>
     </div>
+    @endif
 </div>
 
 <!-- Prescription Modal -->
@@ -242,7 +250,23 @@
                                             </select>
                                             <input type="text" class="form-control form-control-sm mt-1 pres-rx-freq-custom d-none" placeholder="Enter frequency..." maxlength="100">
                                         </td>
-                                        <td><input type="text" class="form-control form-control-sm" name="items[0][route_instruction]" placeholder="e.g. Oral – After meals" maxlength="255"></td>
+                                        <td>
+                                            <select class="form-select form-select-sm pres-rx-route-select" name="items[0][route_instruction]">
+                                                <option value="">Select route...</option>
+                                                <option value="Oral">Oral</option>
+                                                <option value="IV">IV</option>
+                                                <option value="IM">IM</option>
+                                                <option value="SC">SC</option>
+                                                <option value="Topical">Topical</option>
+                                                <option value="Inhalation">Inhalation</option>
+                                                <option value="Sublingual">Sublingual</option>
+                                                <option value="Rectal">Rectal</option>
+                                                <option value="Ophthalmic">Ophthalmic</option>
+                                                <option value="Otic">Otic</option>
+                                                <option value="Nasal">Nasal</option>
+                                                <option value="Transdermal">Transdermal</option>
+                                            </select>
+                                        </td>
                                         <td class="text-center">
                                             <button type="button" class="btn btn-sm btn-outline-danger pres-rx-remove-row" title="Remove row"><i class="fa-solid fa-times"></i></button>
                                         </td>
@@ -338,7 +362,7 @@
                         <select class="form-select" id="lab_test_ids" name="lab_test_ids[]" multiple required style="width: 100%;">
                             @foreach($labTests as $test)
                                 <option value="{{ $test->id }}">
-                                    {{ $test->name }} (${{ number_format($test->cost, 2) }})
+                                    {{ $test->name }}@if(auth()->user()->canViewLabPrices()) (${{ number_format($test->cost, 2) }})@endif
                                 </option>
                             @endforeach
                         </select>
@@ -598,11 +622,13 @@
                                         {{ $test->name }}
                                     </label>
                                 </div>
+                                @if(auth()->user()->canViewLabPrices())
                                 <div class="flex-shrink-0">
                                     <span class="bulk-test-price-badge">
                                         ${{ number_format($test->cost, 2) }}
                                     </span>
                                 </div>
+                                @endif
                             </div>
                             @endforeach
                         </div>
@@ -699,6 +725,7 @@
                     </div>
 
                     <div class="row g-3 mb-3">
+                        @if(!auth()->user()->isDoctor())
                         <div class="col-md-6">
                             <label for="rad_technician_id" class="form-label fw-bold text-dark">Assigned Technician</label>
                             <select name="technician_id" id="rad_technician_id" class="form-select">
@@ -708,10 +735,7 @@
                                 @endforeach
                             </select>
                         </div>
-                        <div class="col-md-6">
-                            <label for="rad_cost" class="form-label fw-bold text-dark">Cost ($)</label>
-                            <input type="number" step="0.01" name="cost" id="rad_cost" class="form-control" value="0.00" placeholder="0.00">
-                        </div>
+                        @endif
                     </div>
 
                     <div class="mb-0">
@@ -750,6 +774,9 @@
                 <input type="hidden" name="amount" id="gbill_amount">
                 <input type="hidden" name="items_json" id="gbill_items_json">
                 <input type="hidden" name="payment_status" id="gbill_payment_status_val" value="pending">
+                <input type="hidden" name="confirm_discount_approval" id="gbill_confirm_discount_approval" value="0">
+                {{-- User discount limit percent for client-side interception (server is authoritative) --}}
+                <span id="gbill_user_limit_pct" class="d-none" data-limit="{{ $discountLimitPct ?? 'null' }}"></span>
                 <div id="gbill_service_hidden_inputs"></div>
 
                 <div class="modal-body p-4">
@@ -1304,6 +1331,31 @@ $(document).ready(function() {
                 spinner.addClass('d-none');
                 icon.removeClass('d-none');
 
+                // Phase 4: Approval confirmation required
+                if (xhr.status === 422 && xhr.responseJSON && xhr.responseJSON.requires_approval_confirmation) {
+                    const rj = xhr.responseJSON;
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Discount Exceeds Your Authorization',
+                        html: `The entered discount of <strong>$${parseFloat(rj.discount_amount).toFixed(2)} (${parseFloat(rj.discount_percent).toFixed(1)}%)</strong> exceeds your authorized limit.<br><br>Submitting will place this bill in <em>Pending Manager Approval</em> status. No accounting entries or payments will be posted until a manager approves.`,
+                        showCancelButton: true,
+                        confirmButtonText: '<i class="fa-solid fa-paper-plane me-1"></i> Submit for Approval',
+                        cancelButtonText: '<i class="fa-solid fa-arrow-left me-1"></i> Go Back / Correct Discount',
+                        confirmButtonColor: '#1976d2',
+                        cancelButtonColor: '#6c757d',
+                        reverseButtons: false,
+                        allowOutsideClick: false,
+                    }).then(function(result) {
+                        if (result.isConfirmed) {
+                            $('#gbill_confirm_discount_approval').val('1');
+                            $('#generateBillForm').trigger('submit'); // re-submit with confirmation
+                        } else {
+                            $('#gbill_confirm_discount_approval').val('0');
+                        }
+                    });
+                    return;
+                }
+
                 let msg = 'Failed to generate bill. Please check your inputs.';
                 if (xhr.responseJSON && xhr.responseJSON.errors) {
                     msg = Object.values(xhr.responseJSON.errors).flat().join('<br>');
@@ -1335,6 +1387,22 @@ $(document).ready(function() {
         <option value="SOS / PRN — As Needed">SOS / PRN — As Needed</option>
         <option value="Weekly">Weekly</option>
         <option value="_custom">Custom...</option>
+    `;
+
+    const ROUTE_OPTIONS = `
+        <option value="">Select route...</option>
+        <option value="Oral">Oral</option>
+        <option value="IV">IV</option>
+        <option value="IM">IM</option>
+        <option value="SC">SC</option>
+        <option value="Topical">Topical</option>
+        <option value="Inhalation">Inhalation</option>
+        <option value="Sublingual">Sublingual</option>
+        <option value="Rectal">Rectal</option>
+        <option value="Ophthalmic">Ophthalmic</option>
+        <option value="Otic">Otic</option>
+        <option value="Nasal">Nasal</option>
+        <option value="Transdermal">Transdermal</option>
     `;
 
     // Capture medicine options HTML from the first rendered row
@@ -1378,7 +1446,7 @@ $(document).ready(function() {
                 <select class="form-select form-select-sm pres-rx-freq-select" name="items[${idx}][frequency]">${FREQ_OPTIONS}</select>
                 <input type="text" class="form-control form-control-sm mt-1 pres-rx-freq-custom d-none" placeholder="Enter frequency..." maxlength="100">
             </td>
-            <td><input type="text" class="form-control form-control-sm" name="items[${idx}][route_instruction]" placeholder="e.g. Oral – After meals" maxlength="255"></td>
+            <td><select class="form-select form-select-sm pres-rx-route-select" name="items[${idx}][route_instruction]">${ROUTE_OPTIONS}</select></td>
             <td class="text-center">
                 <button type="button" class="btn btn-sm btn-outline-danger pres-rx-remove-row" title="Remove row"><i class="fa-solid fa-times"></i></button>
             </td>
@@ -1775,7 +1843,6 @@ $(document).ready(function() {
         $('#rad_service_type').val('xray');
         $('#rad_service_name').val('');
         $('#rad_technician_id').val('');
-        $('#rad_cost').val('0.00');
         $('#rad_clinical_notes').val('');
 
         bootstrap.Modal.getOrCreateInstance(document.getElementById('radiologyRequestModal')).show();
@@ -1919,6 +1986,90 @@ $(document).ready(function() {
     
     // Poll every 20 seconds
     setInterval(pollQueue, 20000);
+
+    // Quick Actions: AJAX Release for eligible billed Lab & Radiology requests
+    $(document).on('click', '.queue-release-btn', function(e) {
+        e.preventDefault();
+        const btn = $(this);
+        if (btn.data('releasing')) return;
+
+        const url = btn.data('url');
+        const billId = btn.data('bill-id');
+        const releaseType = btn.data('release-type') || 'Request';
+        const requestNumber = btn.data('request-number') || '';
+        const originalHtml = btn.html();
+
+        const titleText = releaseType === 'lab'
+            ? `Release Lab Request${requestNumber ? ' #' + requestNumber : ''}?`
+            : `Release Radiology Request${requestNumber ? ' #' + requestNumber : ''}?`;
+        const bodyText = releaseType === 'lab'
+            ? 'This will release the billed laboratory request directly to the Laboratory Technician.'
+            : 'This will release the billed radiology request directly to the Radiology department.';
+
+        Swal.fire({
+            title: titleText,
+            text: bodyText,
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Yes, Release',
+            cancelButtonText: 'Cancel',
+            confirmButtonColor: '#198754',
+            cancelButtonColor: '#6c757d',
+        }).then((result) => {
+            if (!result.isConfirmed) return;
+
+            btn.data('releasing', true).prop('disabled', true)
+               .html('<i class="fa-solid fa-spinner fa-spin me-1"></i> Releasing...');
+
+            $.ajax({
+                url: url,
+                type: 'POST',
+                dataType: 'json',
+                data: {
+                    _token: '{{ csrf_token() }}',
+                    bill_id: billId
+                },
+                success: function(resp) {
+                    if (resp && resp.success) {
+                        const Toast = Swal.mixin({
+                            toast: true,
+                            position: 'top-end',
+                            showConfirmButton: false,
+                            timer: 3000,
+                            timerProgressBar: true
+                        });
+                        Toast.fire({
+                            icon: 'success',
+                            title: resp.message || 'Released successfully!'
+                        });
+                        currentQueueHash = 'FORCE_UPDATE';
+                        pollQueue();
+                    } else {
+                        btn.data('releasing', false).prop('disabled', false).html(originalHtml);
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'Release Failed',
+                            text: (resp && resp.message) ? resp.message : 'Unable to complete release.',
+                            confirmButtonColor: '#d32f2f'
+                        });
+                    }
+                },
+                error: function(xhr) {
+                    btn.data('releasing', false).prop('disabled', false).html(originalHtml);
+                    let errMsg = 'Failed to release request.';
+                    if (xhr.responseJSON && xhr.responseJSON.message) {
+                        errMsg = xhr.responseJSON.message;
+                    }
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Release Failed',
+                        text: errMsg,
+                        confirmButtonColor: '#d32f2f'
+                    });
+                }
+            });
+        });
+    });
 
     /* ===================================================
      * Bulk Lab Test Picker Modal

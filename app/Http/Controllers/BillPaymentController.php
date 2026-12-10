@@ -18,6 +18,10 @@ class BillPaymentController extends Controller
      */
     public function edit(Bill $bill, AccountTransaction $transaction)
     {
+        if (in_array($bill->payment_status, ['pending_approval', 'cancelled', 'rejected'])) {
+            return redirect()->route('bills.show', $bill)->with('error', "Payments for {$bill->payment_status} bills cannot be modified.");
+        }
+
         if ($transaction->reference_type !== Bill::class || (int)$transaction->reference_id !== (int)$bill->id) {
             abort(404, 'Payment transaction does not belong to this bill.');
         }
@@ -27,8 +31,9 @@ class BillPaymentController extends Controller
             ->where('id', '!=', $transaction->id)
             ->sum('amount');
 
-        $maxAllowed = max(0.01, (float)$bill->total - (float)$otherPayments);
-        $accounts   = Account::orderBy('name')->get();
+        $capTotal   = $bill->is_insured ? (float)$bill->patient_copay : (float)$bill->total;
+        $maxAllowed = max(0.00, round($capTotal - (float)$otherPayments, 2));
+        $accounts   = Account::selectableActive()->orderBy('name')->get();
 
         // Extract any notes in parentheses from the description
         $notes = '';
@@ -44,6 +49,10 @@ class BillPaymentController extends Controller
      */
     public function update(Request $request, Bill $bill, AccountTransaction $transaction)
     {
+        if (in_array($bill->payment_status, ['pending_approval', 'cancelled', 'rejected'])) {
+            return redirect()->route('bills.show', $bill)->with('error', "Payments for {$bill->payment_status} bills cannot be modified.");
+        }
+
         if ($transaction->reference_type !== Bill::class || (int)$transaction->reference_id !== (int)$bill->id) {
             abort(404, 'Payment transaction does not belong to this bill.');
         }
@@ -53,28 +62,49 @@ class BillPaymentController extends Controller
             ->where('id', '!=', $transaction->id)
             ->sum('amount');
 
-        $remainingCapacity = round((float)$bill->total - $otherPayments, 2);
+        $capTotal          = $bill->is_insured ? (float)$bill->patient_copay : (float)$bill->total;
+        $remainingCapacity = round($capTotal - $otherPayments, 2);
 
         if ($remainingCapacity <= 0) {
-            return back()->withInput()->with('error', 'Cannot update payment: Other recorded payments already fully cover the bill total ($' . number_format($bill->total, 2) . '). Please delete this transaction instead.');
+            $capLabel = $bill->is_insured ? 'allocated patient copay ($' . number_format((float)$bill->patient_copay, 2) . ')' : 'bill total ($' . number_format((float)$bill->total, 2) . ')';
+            return back()->withInput()->with('error', 'Cannot update payment: Other recorded payments already fully cover the ' . $capLabel . '. Please delete this transaction instead.');
         }
+
+        $maxMsg = $bill->is_insured
+            ? 'Payment amount cannot exceed the remaining patient responsibility for this bill ($' . number_format($remainingCapacity, 2) . '). The remaining balance belongs to the insurer.'
+            : 'Payment amount cannot exceed the remaining capacity for this bill ($' . number_format($remainingCapacity, 2) . ').';
 
         $request->validate([
             'rv_number'      => 'required|string|max:100|unique:account_transactions,rv_number,' . $transaction->id,
-            'amount'         => 'required|numeric|min:0.01|max:' . $remainingCapacity,
-            'account_id'     => 'required|exists:accounts,id',
+            'amount'         => 'required|numeric|min:0.01|max:' . number_format($remainingCapacity, 2, '.', ''),
+            'account_id'     => [
+                'required',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) {
+                    $acc = Account::withoutGlobalScope('payment_methods_only')->find($value);
+                    if ($acc && !$acc->isOperationalActive()) {
+                        $fail("The selected destination account is {$acc->status} and cannot accept payments.");
+                    }
+                },
+            ],
             'payment_date'   => 'required|date',
             'notes'          => 'nullable|string',
         ], [
             'rv_number.required' => 'RV Number is mandatory.',
             'rv_number.unique'   => 'The RV Number "' . $request->rv_number . '" is already in use by another payment record.',
-            'amount.max'         => 'Payment amount cannot exceed the remaining capacity for this bill ($' . number_format($remainingCapacity, 2) . ').',
+            'amount.max'         => $maxMsg,
         ]);
 
         try {
             DB::transaction(function () use ($request, $bill, $transaction) {
                 // Item 14 Concurrency Safeguard: Lock bill and revalidate maximum allowable payment
-                $lockedBill = Bill::where('id', $bill->id)->lockForUpdate()->firstOrFail();
+                $lockedBill = Bill::with('insuranceClaim')->where('id', $bill->id)->lockForUpdate()->firstOrFail();
+
+                if (in_array($lockedBill->payment_status, ['pending_approval', 'cancelled', 'rejected'])) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'payment' => "Payments for {$lockedBill->payment_status} bills cannot be modified.",
+                    ]);
+                }
 
                 $oldTxValue   = $transaction->toArray();
                 $oldBillValue = $lockedBill->toArray();
@@ -89,13 +119,17 @@ class BillPaymentController extends Controller
                     ->where('id', '!=', $transaction->id)
                     ->sum('amount');
 
-                $authoritativeMax = round((float)$lockedBill->total - $otherPayments, 2);
+                $lockedCapTotal   = $lockedBill->is_insured ? (float)$lockedBill->patient_copay : (float)$lockedBill->total;
+                $authoritativeMax = round($lockedCapTotal - $otherPayments, 2);
 
                 if ($authoritativeMax <= 0 || $newAmount > ($authoritativeMax + 0.005)) {
+                    $exceedMsg = $lockedBill->is_insured
+                        ? "Payment amount (\$" . number_format($newAmount, 2) . ") exceeds the remaining patient responsibility (\$" . number_format(max(0, $authoritativeMax), 2) . "). The remaining balance belongs to the insurer."
+                        : "Payment amount (\$" . number_format($newAmount, 2) . ") exceeds the maximum allowable payment for this bill (\$" . number_format(max(0, $authoritativeMax), 2) . "). The bill charges may have been modified concurrently.";
                     throw \Illuminate\Validation\ValidationException::withMessages([
                         'amount' => $authoritativeMax <= 0
-                            ? "Cannot update payment: Other recorded payments already fully cover the bill total ($" . number_format($lockedBill->total, 2) . "). Please delete this transaction instead."
-                            : "Payment amount (\$" . number_format($newAmount, 2) . ") exceeds the maximum allowable payment for this bill (\$" . number_format($authoritativeMax, 2) . "). The bill charges may have been modified concurrently.",
+                            ? "Cannot update payment: Other recorded payments already fully cover the allowed patient responsibility. Please delete this transaction instead."
+                            : $exceedMsg,
                     ]);
                 }
 
@@ -147,7 +181,7 @@ class BillPaymentController extends Controller
                     ->where('reference_id', $lockedBill->id)
                     ->sum('amount');
 
-                $newStatus = ($newBillPaid >= (float)$lockedBill->total && (float)$lockedBill->total > 0) ? 'paid' : ($newBillPaid > 0 ? 'partial' : 'unpaid');
+                $newStatus = $lockedBill->resolveSettlementStatus($newBillPaid);
 
                 $lockedBill->update([
                     'paid_amount'    => $newBillPaid,
@@ -186,6 +220,10 @@ class BillPaymentController extends Controller
      */
     public function destroy(Bill $bill, AccountTransaction $transaction)
     {
+        if (in_array($bill->payment_status, ['pending_approval', 'cancelled', 'rejected'])) {
+            return redirect()->route('bills.show', $bill)->with('error', "Payments for {$bill->payment_status} bills cannot be deleted.");
+        }
+
         if ($transaction->reference_type !== Bill::class || (int)$transaction->reference_id !== (int)$bill->id) {
             abort(404, 'Payment transaction does not belong to this bill.');
         }
@@ -194,6 +232,10 @@ class BillPaymentController extends Controller
             DB::transaction(function () use ($bill, $transaction) {
                 // Item 14 Concurrency Safeguard: Lock bill row first to preserve canonical lock ordering
                 $lockedBill = Bill::where('id', $bill->id)->lockForUpdate()->firstOrFail();
+
+                if (in_array($lockedBill->payment_status, ['pending_approval', 'cancelled', 'rejected'])) {
+                    throw new \RuntimeException("Payments for {$lockedBill->payment_status} bills cannot be deleted.");
+                }
 
                 // Lock the payment transaction being deleted
                 $lockedTx = AccountTransaction::where('id', $transaction->id)->lockForUpdate()->firstOrFail();
@@ -235,7 +277,8 @@ class BillPaymentController extends Controller
                     ->where('reference_id', $lockedBill->id)
                     ->sum('amount');
 
-                $newStatus = ($newBillPaid >= (float)$lockedBill->total && (float)$lockedBill->total > 0) ? 'paid' : ($newBillPaid > 0 ? 'partial' : 'unpaid');
+                $lockedBill->load('insuranceClaim');
+                $newStatus = $lockedBill->resolveSettlementStatus($newBillPaid);
 
                 $lastRemainingTx = AccountTransaction::where('reference_type', Bill::class)
                     ->where('reference_id', $lockedBill->id)

@@ -28,7 +28,7 @@
                 </div>
             @else
                 <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0 datatable">
+                    <table class="table table-hover align-middle mb-0 datatable" data-order="[]">
                         <thead class="table-light">
                             <tr>
                                 <th class="ps-4">Name</th>
@@ -38,6 +38,7 @@
                                 <th>Contact</th>
                                 <th>System Access</th>
                                 <th>Status</th>
+                                <th>Online Status</th>
                                 <th>Last Login</th>
                                 @if(auth()->user()->canShowAnyAction('staff.view', 'staff.edit', 'staff.delete'))
                                 <th class="text-end pe-4">Actions</th>
@@ -84,6 +85,13 @@
                                         <span class="badge bg-secondary">No</span>
                                     @endif
                                 </td>
+                                <td>
+                                    @if($member->status)
+                                        <span class="badge bg-success"><i class="fa-solid fa-circle-check me-1"></i> Active</span>
+                                    @else
+                                        <span class="badge bg-secondary"><i class="fa-solid fa-circle-minus me-1"></i> Inactive</span>
+                                    @endif
+                                </td>
                                 <td id="presence-{{ $member->user ? $member->user->id : 0 }}">
                                     @if($member->user)
                                         @php $status = $member->user->presenceStatus(); @endphp
@@ -100,9 +108,9 @@
                                         <span class="text-muted small">No Account</span>
                                     @endif
                                 </td>
-                                <td>
+                                <td id="login-{{ $member->user ? $member->user->id : 0 }}">
                                     @if($member->user && $member->user->last_login_at)
-                                        <span class="small">{{ $member->user->last_login_at->format('M d, Y h:i A') }}</span>
+                                        <span class="small">{{ $member->user->last_login_at->diffForHumans() }}</span>
                                     @else
                                         <span class="text-muted small">Never</span>
                                     @endif
@@ -208,6 +216,11 @@ $(document).ready(function() {
                         badgeHtml = '<span class="badge bg-secondary">Offline</span>';
                     }
                     $('#presence-' + user.id).html(badgeHtml);
+
+                    // Update Last Login (relative time)
+                    if (user.last_login && user.last_login !== 'Never') {
+                        $('#login-' + user.id).html('<span class="small">' + user.last_login + '</span>');
+                    }
                 });
             },
             error: function(err) {

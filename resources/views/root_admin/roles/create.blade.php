@@ -342,6 +342,8 @@
                                 </div>
 
                                 <div class="accordion accordion-flush" id="actionsAccordion">
+                                    <input type="hidden" name="patient_tabs_configured" value="1">
+                                    <input type="hidden" name="erp_coa_configured" value="1">
                                     @foreach($actionTree as $groupName => $groupData)
                                     @php
                                         $groupId = 'l3-group-' . Str::slug($groupName);

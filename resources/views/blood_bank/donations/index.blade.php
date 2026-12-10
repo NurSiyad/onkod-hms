@@ -47,7 +47,7 @@
                             <th>Expiry Date</th>
                             <th>Collection Location</th>
                             <th>Status</th>
-                            @if(auth()->user()->canShowAnyAction('blood_bank.view', 'blood_bank.create', 'blood_bank.delete'))
+                            @if(auth()->user()->canShowAnyAction('blood_donations.edit', 'blood_donations.delete'))
                             <th class="text-end pe-4">Actions</th>
                             @endif
                         </tr>
@@ -73,15 +73,15 @@
                             </td>
                             <td>{{ $donation->collection_location }}</td>
                             <td>{!! $donation->status_badge !!}</td>
-                            @if(auth()->user()->canShowAnyAction('blood_bank.view', 'blood_bank.create', 'blood_bank.delete'))
+                            @if(auth()->user()->canShowAnyAction('blood_donations.edit', 'blood_donations.delete'))
                             <td class="text-end pe-4">
                                 <div class="btn-group">
-                                    @if(auth()->user()->canShowAction('blood_bank.create'))
+                                    @if(auth()->user()->canShowAction('blood_donations.edit'))
                                     <a href="{{ route('blood_donations.edit', $donation) }}" class="btn btn-sm btn-light border" title="Edit Record">
                                         <i class="fa-solid fa-pen text-warning"></i>
                                     </a>
                                     @endif
-                                    @if(auth()->user()->canShowAction('blood_bank.delete'))
+                                    @if(auth()->user()->canShowAction('blood_donations.delete'))
                                     <form action="{{ route('blood_donations.destroy', $donation) }}" method="POST" class="d-inline" onsubmit="return confirm('Are you sure you want to delete this donation log? If approved, this will deduct quantity from inventory.');">
                                         @csrf @method('DELETE')
                                         <button type="submit" class="btn btn-sm btn-light border" title="Delete">

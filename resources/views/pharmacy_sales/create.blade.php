@@ -24,8 +24,9 @@
     </div>
     @endif
 
-    <form action="{{ route('pharmacy_sales.store') }}" method="POST" id="saleForm">
+    <form action="{{ route('pharmacy_sales.store') }}" method="POST" id="saleForm" data-discount-limit="{{ $userDiscountLimitPercent ?? 'null' }}">
         @csrf
+        <input type="hidden" name="confirm_discount_approval" id="sale_confirm_discount_approval" value="0">
         <div class="row g-4">
             <!-- Full-Width: Patient + Sale Date -->
             <div class="col-12">
@@ -44,7 +45,7 @@
                                 <select name="patient_id" class="form-select select2" required>
                                     <option value="">Select Patient...</option>
                                     @foreach($patients as $patient)
-                                    <option value="{{ $patient->id }}">{{ $patient->first_name }} {{ $patient->last_name }} &mdash; PT-{{ str_pad($patient->id, 5, '0', STR_PAD_LEFT) }}</option>
+                                    <option value="{{ $patient->id }}" {{ (string) old('patient_id') === (string) $patient->id ? 'selected' : '' }}>{{ $patient->first_name }} {{ $patient->last_name }} &mdash; PT-{{ str_pad($patient->id, 5, '0', STR_PAD_LEFT) }}</option>
                                     @endforeach
                                 </select>
                             </div>
@@ -94,14 +95,31 @@
                             </div>
                         </div>
 
+                        @php
+                            $oldMedicines = old('medicines');
+                            if (!is_array($oldMedicines) || count($oldMedicines) === 0) {
+                                $oldMedicines = [0 => ['id' => '', 'quantity' => '', 'price' => '']];
+                            }
+                            $numericKeys = array_filter(array_keys($oldMedicines), 'is_numeric');
+                            $nextMedicineRowIndex = !empty($numericKeys) ? (max(array_map('intval', $numericKeys)) + 1) : 1;
+                        @endphp
                         <div id="medicine-rows">
+                            @foreach($oldMedicines as $rowIdx => $oldMed)
+                            @php
+                                $oldMedId = (string) ($oldMed['id'] ?? '');
+                                $oldMedQty = $oldMed['quantity'] ?? '';
+                                $oldMedPrice = $oldMed['price'] ?? '';
+                                $rowSubVal = (is_numeric($oldMedQty) && is_numeric($oldMedPrice))
+                                    ? ((float) $oldMedQty * (float) $oldMedPrice)
+                                    : 0.0;
+                            @endphp
                             <div class="row g-2 mb-2 medicine-row align-items-end p-2 border rounded-2 bg-light">
                                 <div class="col-md-5">
                                     <label class="form-label small fw-semibold text-muted mb-1">Medicine</label>
-                                    <select name="medicines[0][id]" class="form-select form-select-sm medicine-select select2" required>
+                                    <select name="medicines[{{ $rowIdx }}][id]" class="form-select form-select-sm medicine-select select2" required>
                                         <option value="">Select Medicine...</option>
                                         @foreach($medicines as $med)
-                                        <option value="{{ $med->id }}" data-price="{{ $med->price }}" data-stock="{{ $med->stock }}" data-barcode="{{ $med->invItem?->barcode }}">
+                                        <option value="{{ $med->id }}" data-price="{{ $med->price }}" data-stock="{{ $med->stock }}" data-barcode="{{ $med->invItem?->barcode }}" {{ $oldMedId === (string) $med->id ? 'selected' : '' }}>
                                             {{ $med->name }} (Stock: {{ $med->stock }})
                                         </option>
                                         @endforeach
@@ -109,22 +127,23 @@
                                 </div>
                                 <div class="col-md-2">
                                     <label class="form-label small fw-semibold text-muted mb-1">Quantity</label>
-                                    <input type="number" name="medicines[0][quantity]" class="form-control form-control-sm qty-input" placeholder="Qty" min="1" required>
+                                    <input type="number" name="medicines[{{ $rowIdx }}][quantity]" class="form-control form-control-sm qty-input" placeholder="Qty" min="1" value="{{ $oldMedQty }}" required>
                                 </div>
                                 <div class="col-md-2">
                                     <label class="form-label small fw-semibold text-muted mb-1">Unit Price ($)</label>
-                                    <input type="number" step="0.01" name="medicines[0][price]" class="form-control form-control-sm price-input" placeholder="0.00" min="0" required>
+                                    <input type="number" step="0.01" name="medicines[{{ $rowIdx }}][price]" class="form-control form-control-sm price-input" placeholder="0.00" min="0" value="{{ $oldMedPrice }}" required>
                                 </div>
                                 <div class="col-md-3 d-flex align-items-center justify-content-between">
                                     <div class="text-center flex-fill">
                                         <label class="form-label small fw-semibold text-muted mb-1 d-block">Subtotal</label>
-                                        <div class="row-subtotal fw-bold text-success fs-6">$0.00</div>
+                                        <div class="row-subtotal fw-bold text-success fs-6">${{ number_format($rowSubVal, 2) }}</div>
                                     </div>
-                                    <div class="invisible first-remove ms-2">
-                                        <button type="button" class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-times"></i></button>
+                                    <div class="{{ $loop->first ? 'invisible first-remove' : 'first-remove' }} ms-2">
+                                        <button type="button" class="btn btn-sm btn-outline-danger remove-medicine-btn"><i class="fa-solid fa-times"></i></button>
                                     </div>
                                 </div>
                             </div>
+                            @endforeach
                         </div>
 
                         <button type="button" id="addMedicine" class="btn btn-sm btn-outline-secondary mt-2 shadow-sm">
@@ -155,7 +174,7 @@
                                     <td class="text-end py-2">
                                         <input type="number" step="0.01" name="discount" id="discountInput"
                                             class="form-control form-control-sm text-end" style="width:110px;margin-left:auto;"
-                                            value="0" min="0" oninput="recalculate()">
+                                            value="{{ old('discount', 0) }}" min="0" oninput="recalculate()">
                                     </td>
                                 </tr>
                                 <tr id="discountAccountRow" style="display: none;">
@@ -166,7 +185,7 @@
                                         <select name="discount_account_id" id="discountAccountId" class="form-select form-select-sm select2">
                                             <option value="">Select Discount Account...</option>
                                             @foreach($discountAccounts as $dAcc)
-                                            <option value="{{ $dAcc->id }}" {{ old('discount_account_id') == $dAcc->id ? 'selected' : '' }}>
+                                            <option value="{{ $dAcc->id }}" {{ (string) old('discount_account_id') === (string) $dAcc->id ? 'selected' : '' }}>
                                                 {{ $dAcc->code }} &mdash; {{ $dAcc->name }} ({{ ucfirst($dAcc->type) }})
                                             </option>
                                             @endforeach
@@ -179,14 +198,14 @@
                                 <tr>
                                     <td class="text-muted py-2">
                                         <div class="form-check form-switch d-inline-flex align-items-center gap-2 mb-0">
-                                            <input class="form-check-input mt-0" type="checkbox" id="applyTax" name="apply_tax" value="1" onchange="toggleTaxInput(); recalculate()">
+                                            <input class="form-check-input mt-0" type="checkbox" id="applyTax" name="apply_tax" value="1" {{ old('apply_tax') ? 'checked' : '' }} onchange="toggleTaxInput(); recalculate()">
                                             <label class="form-check-label fw-semibold" for="applyTax">Apply Tax</label>
                                         </div>
                                     </td>
                                     <td class="text-end py-2">
                                         <div class="input-group input-group-sm" id="taxPercentGroup" style="width:110px;margin-left:auto;">
                                             <input type="number" step="0.01" name="tax_percent" id="taxPercentInput"
-                                                class="form-control text-end" value="5" min="0" oninput="recalculate()">
+                                                class="form-control text-end" value="{{ old('tax_percent', 5) }}" min="0" oninput="recalculate()">
                                             <span class="input-group-text">%</span>
                                         </div>
                                     </td>
@@ -204,7 +223,7 @@
                                     <td class="text-end py-3">
                                         <input type="number" step="0.01" name="amount_paid" id="amountPaidInput"
                                             class="form-control form-control-sm text-end" style="width:110px;margin-left:auto;"
-                                            value="0" min="0" oninput="recalculate()" required>
+                                            value="{{ old('amount_paid', 0) }}" min="0" oninput="recalculate()" required>
                                     </td>
                                 </tr>
                                 <tr>
@@ -221,7 +240,7 @@
                             <select name="account_id" id="accountId" class="form-select form-select-sm select2">
                                 <option value="">Select Account...</option>
                                 @foreach($accounts as $acc)
-                                <option value="{{ $acc->id }}">{{ $acc->name }} (Balance: ${{ number_format($acc->balance, 2) }})</option>
+                                <option value="{{ $acc->id }}" {{ (string) old('account_id') === (string) $acc->id ? 'selected' : '' }}>{{ $acc->name }} (Balance: ${{ number_format($acc->balance, 2) }})</option>
                                 @endforeach
                             </select>
                         </div>
@@ -245,7 +264,7 @@
 
 @push('scripts')
 <script>
-let rowIndex = 1;
+let rowIndex = {{ $nextMedicineRowIndex }};
 
 function toggleTaxInput() {
     const applyTax = document.getElementById('applyTax').checked;
@@ -290,7 +309,7 @@ function toggleDiscountAccount() {
     }
 }
 
-function recalculate() {
+function recalculate(clampPaid = true) {
     let subtotal = 0;
     document.querySelectorAll('.medicine-row').forEach(row => {
         const qty   = parseFloat(row.querySelector('.qty-input').value) || 0;
@@ -309,11 +328,11 @@ function recalculate() {
     const grandTotal = afterDisc + taxAmount;
 
     let paid = parseFloat(document.getElementById('amountPaidInput').value) || 0;
-    if (paid > grandTotal) {
+    if (clampPaid && paid > grandTotal) {
         paid = grandTotal;
         document.getElementById('amountPaidInput').value = paid.toFixed(2);
     }
-    const outstanding = grandTotal - paid;
+    const outstanding = Math.max(grandTotal - paid, 0);
 
     document.getElementById('subTotalDisplay').textContent = '$' + subtotal.toFixed(2);
     document.getElementById('taxDisplay').textContent      = '$' + taxAmount.toFixed(2);
@@ -360,7 +379,8 @@ document.getElementById('addMedicine').addEventListener('click', function () {
     const removeWrap = clone.querySelector('.first-remove');
     if (removeWrap) {
         removeWrap.classList.remove('invisible');
-        removeWrap.querySelector('button').onclick = function () { clone.remove(); recalculate(); };
+        const remBtn = removeWrap.querySelector('button');
+        if (remBtn) remBtn.classList.add('remove-medicine-btn');
     }
 
     document.getElementById('medicine-rows').appendChild(clone);
@@ -374,6 +394,16 @@ document.getElementById('addMedicine').addEventListener('click', function () {
     rowIndex++;
 });
 
+document.getElementById('medicine-rows').addEventListener('click', function (e) {
+    const removeBtn = e.target.closest('.remove-medicine-btn');
+    if (!removeBtn) return;
+    const row = removeBtn.closest('.medicine-row');
+    if (row && document.querySelectorAll('.medicine-row').length > 1) {
+        row.remove();
+        recalculate();
+    }
+});
+
 // Initialize on load
 $(document).ready(function() {
     $('.select2').select2({
@@ -381,7 +411,7 @@ $(document).ready(function() {
         width: '100%'
     });
     toggleTaxInput();
-    recalculate();
+    recalculate(false);
 });
 
 // ─── Universal Barcode Scanner Integration (USB & Bluetooth HID Keyboard) ───
@@ -525,6 +555,104 @@ if (scannerInput) {
         scannerInput.focus();
     });
 }
+
+// ── Over-Limit Discount Confirmation Interceptor (Pharmacy Sale) ───
+(function() {
+    const form = document.getElementById('saleForm');
+    if (!form) return;
+    const limitAttr = form.getAttribute('data-discount-limit');
+    const limitPct  = (limitAttr !== null && limitAttr !== '' && limitAttr !== 'null') ? parseFloat(limitAttr) : null;
+    if (limitPct === null) return;
+
+    let confirmed = false;
+
+    form.addEventListener('submit', function(e) {
+        if (confirmed) return;
+
+        recalculate();
+
+        const discountInput = form.querySelector('[name="discount"]');
+        const discount = discountInput ? (parseFloat(discountInput.value) || 0) : 0;
+        if (discount <= 0) {
+            document.getElementById('sale_confirm_discount_approval').value = '0';
+            return;
+        }
+
+        // Compute live subtotal directly from current medicine rows and verify against #subTotalDisplay
+        let subtotal = 0;
+        document.querySelectorAll('#medicine-rows .medicine-row').forEach(function(row) {
+            const qty   = parseFloat(row.querySelector('.qty-input')?.value) || 0;
+            const price = parseFloat(row.querySelector('.price-input')?.value) || 0;
+            subtotal += (qty * price);
+        });
+        if (subtotal <= 0) {
+            let rowSubSum = 0;
+            document.querySelectorAll('#medicine-rows .row-subtotal').forEach(function(el) {
+                rowSubSum += parseFloat(el.textContent.replace(/[^0-9.]/g, '')) || 0;
+            });
+            subtotal = rowSubSum;
+        }
+        if (subtotal <= 0) {
+            const subtotalEl = document.getElementById('subTotalDisplay');
+            if (subtotalEl) subtotal = parseFloat(subtotalEl.textContent.replace(/[^0-9.]/g, '')) || 0;
+        }
+        if (subtotal <= 0) return;
+
+        const pct = Math.round(((discount / subtotal) * 100) * 100) / 100;
+        if (pct <= limitPct) {
+            document.getElementById('sale_confirm_discount_approval').value = '0';
+            return;
+        }
+
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        Swal.fire({
+            icon: 'warning',
+            title: 'Discount Exceeds Your Authorization',
+            html: `The entered discount of <strong>$${discount.toFixed(2)} (${pct.toFixed(1)}%)</strong> exceeds your authorized limit of <strong>${limitPct}%</strong>.<br><br>Submitting will place this sale in <em>Pending Manager Approval</em> status. No stock will be deducted until a manager approves.`,
+            showCancelButton: true,
+            confirmButtonText: '<i class="fa-solid fa-paper-plane me-1"></i> Submit for Approval',
+            cancelButtonText: '<i class="fa-solid fa-arrow-left me-1"></i> Go Back / Correct Discount',
+            confirmButtonColor: '#1976d2',
+            cancelButtonColor: '#6c757d',
+            reverseButtons: false,
+            allowOutsideClick: false,
+        }).then(function(result) {
+            if (result.isConfirmed) {
+                document.getElementById('sale_confirm_discount_approval').value = '1';
+                confirmed = true;
+                form.submit();
+            } else {
+                document.getElementById('sale_confirm_discount_approval').value = '0';
+                confirmed = false;
+            }
+        });
+    }, true);
+})();
+
+@if(session('requires_approval_confirmation'))
+document.addEventListener('DOMContentLoaded', function() {
+    const data = @json(session('requires_approval_confirmation'));
+    Swal.fire({
+        icon: 'warning',
+        title: 'Discount Exceeds Your Authorization',
+        html: `The entered discount of <strong>$${parseFloat(data.discount_amount).toFixed(2)} (${parseFloat(data.discount_percent).toFixed(1)}%)</strong> requires manager approval.<br><br>Submitting will place this sale in <em>Pending Manager Approval</em> status. No stock will be deducted until a manager approves.`,
+        showCancelButton: true,
+        confirmButtonText: '<i class="fa-solid fa-paper-plane me-1"></i> Submit for Approval',
+        cancelButtonText: '<i class="fa-solid fa-arrow-left me-1"></i> Go Back / Correct Discount',
+        confirmButtonColor: '#1976d2',
+        cancelButtonColor: '#6c757d',
+        reverseButtons: false,
+        allowOutsideClick: false,
+    }).then(function(result) {
+        if (result.isConfirmed) {
+            document.getElementById('sale_confirm_discount_approval').value = '1';
+            document.getElementById('saleForm').submit();
+        }
+    });
+});
+@endif
 </script>
 @endpush
 @endsection

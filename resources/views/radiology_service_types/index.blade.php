@@ -25,6 +25,17 @@
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
     @endif
+    @if($errors->any())
+        <div class="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
+            <i class="fa-solid fa-triangle-exclamation me-2"></i> <strong>Please correct the errors below:</strong>
+            <ul class="mb-0 mt-1">
+                @foreach($errors->all() as $error)
+                    <li>{{ $error }}</li>
+                @endforeach
+            </ul>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    @endif
 
     <!-- Table Card -->
     <div class="card shadow-sm border-0 rounded-3">
@@ -39,6 +50,7 @@
                             <th>ID</th>
                             <th>Service Type Name</th>
                             <th>System Code (Slug)</th>
+                            <th>Price ($)</th>
                             <th>Status</th>
                             @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAnyAction('ra.radiology.edit', 'ra.radiology.delete', 'radiology.service_types'))
                             <th class="text-end">Actions</th>
@@ -51,6 +63,7 @@
                             <td>{{ $type->id }}</td>
                             <td class="fw-bold text-dark service-name-{{ $type->id }}">{{ $type->name }}</td>
                             <td><code>{{ $type->code }}</code></td>
+                            <td class="fw-semibold service-price-{{ $type->id }}">${{ number_format((float) ($type->price ?? 0), 2) }}</td>
                             <td>
                                 <div class="d-flex align-items-center gap-2">
                                     @if(auth()->user()->isRootAdmin() || auth()->user()->canShowAction('ra.radiology.edit') || auth()->user()->canShowAction('radiology.service_types'))
@@ -74,6 +87,7 @@
                                             class="btn btn-sm btn-light border text-success edit-service-type-btn"
                                             data-id="{{ $type->id }}"
                                             data-name="{{ $type->name }}"
+                                            data-price="{{ number_format((float) ($type->price ?? 0), 2, '.', '') }}"
                                             data-status="{{ $type->status ? '1' : '0' }}"
                                             data-update-url="{{ route('radiology_service_types.update', $type) }}"
                                             title="Edit Service Type">
@@ -117,8 +131,19 @@
                 <div class="modal-body p-4">
                     <div class="mb-3">
                         <label for="create_name" class="form-label fw-semibold">Service Type Name <span class="text-danger">*</span></label>
-                        <input type="text" name="name" id="create_name" class="form-control" placeholder="e.g. Mammography" required>
+                        <input type="text" name="name" id="create_name" class="form-control @error('name') is-invalid @enderror" value="{{ old('name') }}" placeholder="e.g. Mammography" required>
                         <small class="text-muted">A unique slug/code will be automatically generated from the name.</small>
+                        @error('name')
+                            <div class="invalid-feedback">{{ $message }}</div>
+                        @enderror
+                    </div>
+                    <div class="mb-3">
+                        <label for="create_price" class="form-label fw-semibold">Price ($) <span class="text-danger">*</span></label>
+                        <input type="number" step="0.01" min="0" name="price" id="create_price" class="form-control @error('price') is-invalid @enderror" value="{{ old('price', '0.00') }}" placeholder="0.00" required>
+                        <small class="text-muted">Configured default price for unbilled requests with no custom cost.</small>
+                        @error('price')
+                            <div class="invalid-feedback">{{ $message }}</div>
+                        @enderror
                     </div>
                 </div>
                 <div class="modal-footer bg-light border-top-0 d-flex justify-content-end gap-2">
@@ -144,6 +169,11 @@
                 <div class="mb-3">
                     <label for="edit_name" class="form-label fw-semibold">Service Type Name <span class="text-danger">*</span></label>
                     <input type="text" id="edit_name" class="form-control" required>
+                </div>
+                <div class="mb-3">
+                    <label for="edit_price" class="form-label fw-semibold">Price ($) <span class="text-danger">*</span></label>
+                    <input type="number" step="0.01" min="0" id="edit_price" class="form-control" required>
+                    <small class="text-muted">Updating price does not alter existing requests, bills, payments, or accounting history.</small>
                 </div>
                 <div class="mb-3">
                     <label for="edit_status" class="form-label fw-semibold">Status <span class="text-danger">*</span></label>
@@ -175,6 +205,10 @@ $.ajaxSetup({
 });
 
 $(document).ready(function() {
+    @if($errors->any())
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('createServiceTypeModal')).show();
+    @endif
+
     if (!$.fn.DataTable.isDataTable('.datatable')) {
         $('.datatable').DataTable({
             responsive: true,
@@ -192,11 +226,12 @@ $(document).ready(function() {
 
     $(document).on('click', '.edit-service-type-btn', function() {
         const btn = $(this);
-        editTypeId = btn.data('id');
-        editUpdateUrl = btn.data('update-url');
+        editTypeId = btn.attr('data-id');
+        editUpdateUrl = btn.attr('data-update-url');
 
-        $('#edit_name').val(btn.data('name'));
-        $('#edit_status').val(btn.data('status'));
+        $('#edit_name').val(btn.attr('data-name'));
+        $('#edit_price').val(parseFloat(btn.attr('data-price') || 0).toFixed(2));
+        $('#edit_status').val(btn.attr('data-status'));
 
         bootstrap.Modal.getOrCreateInstance(document.getElementById('editServiceTypeModal')).show();
     });
@@ -204,10 +239,16 @@ $(document).ready(function() {
     // ── Save Edit (AJAX PUT) ───────────────────────────────────────────────────
     $('#saveEditBtn').on('click', function() {
         const name = $('#edit_name').val().trim();
+        const priceRaw = $('#edit_price').val();
+        const priceNum = parseFloat(priceRaw);
         const status = $('#edit_status').val();
 
         if (!name) {
             Swal.fire({ icon: 'warning', title: 'Name required', text: 'Please enter a service type name.', confirmButtonColor: '#d32f2f' });
+            return;
+        }
+        if (priceRaw === '' || isNaN(priceNum) || priceNum < 0) {
+            Swal.fire({ icon: 'warning', title: 'Invalid price', text: 'Please enter a valid non-negative price.', confirmButtonColor: '#d32f2f' });
             return;
         }
 
@@ -225,6 +266,7 @@ $(document).ready(function() {
             data: {
                 _method: 'PUT',
                 name: name,
+                price: priceNum.toFixed(2),
                 status: status
             },
             success: function(response) {
@@ -235,8 +277,11 @@ $(document).ready(function() {
                 if (response.success) {
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('editServiceTypeModal')).hide();
 
-                    // Update name in table row without reload
+                    const formattedPrice = (response.price !== undefined ? parseFloat(response.price) : priceNum).toFixed(2);
+
+                    // Update name & price in table row without reload
                     $(`.service-name-${editTypeId}`).text(name);
+                    $(`.service-price-${editTypeId}`).text('$' + formattedPrice);
 
                     // Update badge
                     const badge = $(`.status-badge-${editTypeId}`);
@@ -249,9 +294,13 @@ $(document).ready(function() {
                         toggle.prop('checked', false);
                     }
 
-                    // Also update data-status on edit button
+                    // Also update data attributes on edit button
                     $(`.edit-service-type-btn[data-id="${editTypeId}"]`)
+                        .attr('data-name', name)
+                        .attr('data-price', formattedPrice)
+                        .attr('data-status', status)
                         .data('name', name)
+                        .data('price', formattedPrice)
                         .data('status', status);
 
                     Swal.mixin({ toast: true, position: 'top-end', showConfirmButton: false, timer: 2500, timerProgressBar: true })

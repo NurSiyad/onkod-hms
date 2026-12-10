@@ -34,27 +34,69 @@ class RootAdminController extends Controller
     // ─── 1. DASHBOARD ─────────────────────────────────────────────────────────
     public function dashboard()
     {
+        $authUser = auth()->user();
+        $isRoot = $authUser && $authUser->isRootAdmin();
         $onlineThreshold = now()->subMinutes(15);
-        
+
+        // 1. User statistics base query (Exclude Root Admin for non-root users)
+        $userQuery = User::query();
+        if (!$isRoot) {
+            $userQuery->where('role', '!=', 'root_admin');
+        }
+
+        $totalUsers = (clone $userQuery)->count();
+        $onlineUsers = (clone $userQuery)->where('last_login_at', '>', $onlineThreshold)->count();
+        $offlineUsers = (clone $userQuery)->where(function($q) use ($onlineThreshold) {
+            $q->whereNull('last_login_at')
+              ->orWhere('last_login_at', '<=', $onlineThreshold);
+        })->count();
+
+        // 2. Audit base query (Exclude Root Admin activity for non-root users while preserving null-user system events)
+        $auditBaseQuery = AuditLog::query();
+        if (!$isRoot) {
+            $auditBaseQuery->whereDoesntHave('user', function($uq) {
+                $uq->where('role', 'root_admin');
+            });
+        }
+
+        $auditEvents = (clone $auditBaseQuery)->count();
+        $securityAlerts = (clone $auditBaseQuery)
+            ->whereIn('event_type', ['login_failed', 'unauthorized_attempt', 'system_lockdown'])
+            ->count();
+
         $stats = [
-            'total_users'     => User::count(),
-            'online_users'    => User::where('last_login_at', '>', $onlineThreshold)->count(),
-            'offline_users'   => User::where(function($q) use ($onlineThreshold) {
-                                     $q->whereNull('last_login_at')
-                                       ->orWhere('last_login_at', '<=', $onlineThreshold);
-                                 })->count(),
+            'total_users'     => $totalUsers,
+            'online_users'    => $onlineUsers,
+            'offline_users'   => $offlineUsers,
             'total_patients'  => Patient::count(),
             'admissions'      => Admission::where('status', 'admitted')->count(),
             'revenue'         => Bill::where('payment_status', 'paid')->sum('total') + PharmacySale::sum('paid_amount'),
             'expenses'        => Expense::sum('amount'),
             'pharmacy_sales'  => PharmacySale::count(),
             'lab_reports'     => LabReport::count(),
-            'security_alerts' => AuditLog::whereIn('event_type', ['login_failed', 'unauthorized_attempt', 'system_lockdown'])->count(),
-            'audit_events'    => AuditLog::count(),
+            'security_alerts' => $securityAlerts,
+            'audit_events'    => $auditEvents,
         ];
 
-        $recentLogs = AuditLog::with('user')->latest()->limit(8)->get();
-        $activeSessions = DB::table('sessions')->count();
+        // 3. Recent system activity (Exclude Root Admin activity for non-root users)
+        $recentLogsQuery = AuditLog::with('user')->latest();
+        if (!$isRoot) {
+            $recentLogsQuery->whereDoesntHave('user', function($uq) {
+                $uq->where('role', 'root_admin');
+            });
+        }
+        $recentLogs = $recentLogsQuery->limit(8)->get();
+
+        // 4. Active DB sessions (Exclude Root Admin sessions for non-root users, preserving null-user sessions)
+        $sessionsQuery = DB::table('sessions')
+            ->leftJoin('users', 'sessions.user_id', '=', 'users.id');
+        if (!$isRoot) {
+            $sessionsQuery->where(function($q) {
+                $q->whereNull('users.role')
+                  ->orWhere('users.role', '!=', 'root_admin');
+            });
+        }
+        $activeSessions = $sessionsQuery->count();
 
         return view('root_admin.dashboard', compact('stats', 'recentLogs', 'activeSessions'));
     }
@@ -108,6 +150,53 @@ class RootAdminController extends Controller
         ]);
 
         return redirect()->back()->with('success', 'System settings updated successfully.');
+    }
+
+    /**
+     * Update Browser Protection & Access Control settings (strictly Root Admin only).
+     */
+    public function updateBrowserProtection(Request $request)
+    {
+        if (!auth()->user()?->isRootAdmin()) {
+            abort(403, 'Only Root Administrator may modify Browser Protection settings.');
+        }
+
+        $keys = [
+            'browser_protection_enabled',
+            'browser_protection_disable_right_click',
+            'browser_protection_block_devtools_keys',
+            'browser_protection_block_view_source',
+            'browser_protection_block_save_page',
+            'browser_protection_block_print_shortcut',
+        ];
+
+        $rules = [];
+        foreach ($keys as $key) {
+            $rules[$key] = 'nullable|boolean';
+        }
+        $request->validate($rules);
+
+        $states = [];
+        foreach ($keys as $key) {
+            $val = $request->boolean($key) ? '1' : '0';
+            Setting::set($key, $val);
+            $states[$key] = $val;
+        }
+
+        $masterState = $states['browser_protection_enabled'] === '1' ? 'enabled' : 'disabled';
+        $activeFlags = array_keys(array_filter(array_slice($states, 1), fn ($v) => $v === '1'));
+        $summary = empty($activeFlags) ? 'none' : implode(', ', $activeFlags);
+
+        AuditLog::create([
+            'user_id'     => Auth::id(),
+            'event_type'  => 'browser_protection_update',
+            'module'      => 'Settings',
+            'description' => "Root Administrator {$masterState} Browser Protection (active options: {$summary}).",
+            'ip_address'  => $request->ip(),
+            'user_agent'  => $request->userAgent(),
+        ]);
+
+        return redirect()->back()->with('success', 'Browser Protection & Access Control settings updated successfully.');
     }
 
     public function updateLoginSettings(Request $request)
@@ -401,10 +490,17 @@ class RootAdminController extends Controller
         );
 
         // Filter to only valid ActionControlService keys
-        $validActions = array_intersect(
+        $validActions = array_values(array_intersect(
             $request->action_controls ?? [],
             \App\Services\ActionControlService::allKeys()
-        );
+        ));
+        if ($request->boolean('patient_tabs_configured')) {
+            $validActions[] = 'patients.tabs_configured';
+        }
+        if ($request->boolean('erp_coa_configured')) {
+            $validActions[] = 'erp_coa.configured';
+        }
+        $validActions = array_values(array_unique($validActions));
 
         $role = DB::transaction(function () use ($request, $targetSlug, $validMenus, $validActions, $authUser) {
             $newRole = Role::create([
@@ -495,6 +591,13 @@ class RootAdminController extends Controller
             $request->action_controls ?? [],
             \App\Services\ActionControlService::allKeys()
         ));
+        if ($request->boolean('patient_tabs_configured')) {
+            $validActions[] = 'patients.tabs_configured';
+        }
+        if ($request->boolean('erp_coa_configured')) {
+            $validActions[] = 'erp_coa.configured';
+        }
+        $validActions = array_values(array_unique($validActions));
 
         $role->update([
             'name' => $request->name,
@@ -647,6 +750,13 @@ class RootAdminController extends Controller
     {
         $query = AuditLog::with('user');
 
+        // Strictly isolate Root Admin audit logs: non-root users must never see root_admin logs
+        if (!auth()->user()->isRootAdmin()) {
+            $query->whereDoesntHave('user', function($uq) {
+                $uq->where('role', 'root_admin');
+            });
+        }
+
         if ($request->filled('event_type')) {
             $query->where('event_type', $request->event_type);
         }
@@ -675,11 +785,19 @@ class RootAdminController extends Controller
     // ─── 6. SECURITY CONTROLS (SESSIONS, PASSWORD, STATUS) ───────────────────
     public function sessionsIndex()
     {
-        $sessions = DB::table('sessions')
+        $sessionsQuery = DB::table('sessions')
                       ->leftJoin('users', 'sessions.user_id', '=', 'users.id')
-                      ->select('sessions.*', 'users.name as user_name', 'users.email as user_email', 'users.role as user_role')
-                      ->orderBy('sessions.last_activity', 'desc')
-                      ->get();
+                      ->select('sessions.*', 'users.name as user_name', 'users.email as user_email', 'users.role as user_role');
+
+        // Strictly isolate Root Admin sessions: non-root users must never see root_admin sessions
+        if (!auth()->user()->isRootAdmin()) {
+            $sessionsQuery->where(function($q) {
+                $q->whereNull('users.role')
+                  ->orWhere('users.role', '!=', 'root_admin');
+            });
+        }
+
+        $sessions = $sessionsQuery->orderBy('sessions.last_activity', 'desc')->get();
 
         return view('root_admin.sessions', compact('sessions'));
     }
@@ -803,6 +921,7 @@ class RootAdminController extends Controller
 
         $user->update([
             'password' => Hash::make($request->password),
+            'must_change_password' => true,
             'force_logout_at' => now(), // Force logout to re-authenticate with new password
         ]);
 
@@ -1459,6 +1578,19 @@ class RootAdminController extends Controller
             'pharmacy_sale_items',
             'pharmacy_return_items',         // child of pharmacy_returns (#1)
             'pharmacy_returns',              // child of pharmacy_sales (#1)
+
+            // Discount Control — transaction records only (discount_role_limits is config, preserved)
+            // discount_requests references bills.id and pharmacy_sales.id → must precede both
+            'discount_requests',
+
+            // Insurance Management — transaction records
+            // (insurance_providers, insurance_organizations, insurance_plans are master config, preserved)
+            // patient_insurances (cards) is deleted in the Patients section below before patients.id
+            // insurance_claim_remittances references insurance_claims.id → must come first
+            'insurance_claim_remittances',
+            // insurance_claims references bills.id and pharmacy_sales.id → must precede both
+            'insurance_claims',
+
             'pharmacy_sales',
             'bills',
             'expenses',
@@ -1520,6 +1652,8 @@ class RootAdminController extends Controller
             'payrolls',
 
             // Patients (transactional master — all users' patients and reusable ID pool)
+            // patient_insurances (cards) must be deleted before patients (FK: patient_insurances.patient_id -> patients.id)
+            'patient_insurances',
             'reusable_patient_ids',
             'patients',
 
@@ -1564,6 +1698,14 @@ class RootAdminController extends Controller
 
         DB::beginTransaction();
         try {
+            // ── Requirement 3 (Phase 8): Shared Mutual Exclusion with Creation Requests ──
+            // Acquire exclusive row lock on radiology_sequences (id=1) at the start of the reset transaction.
+            // Any in-flight radiology creation holding this lock must commit its INSERT before reset proceeds.
+            // Any new radiology creation arriving while reset is running will block until reset commits.
+            if (\Illuminate\Support\Facades\Schema::hasTable('radiology_sequences')) {
+                DB::table('radiology_sequences')->where('id', 1)->lockForUpdate()->first();
+            }
+
             foreach ($coreTables as $table) {
                 if (\Illuminate\Support\Facades\Schema::hasTable($table)) {
                     if ($table === 'sessions') {
@@ -1573,6 +1715,14 @@ class RootAdminController extends Controller
                         DB::table($table)->delete();
                     }
                 }
+            }
+
+            // Reset the radiology sequence counter to 0 inside the transaction while holding the exclusive lock
+            if (\Illuminate\Support\Facades\Schema::hasTable('radiology_sequences')) {
+                DB::table('radiology_sequences')->where('id', 1)->update([
+                    'current_number' => 0,
+                    'updated_at'     => now(),
+                ]);
             }
 
             // ── Item 1 Fix: Zero stock/balance counters on preserved master records ──
@@ -1627,6 +1777,65 @@ class RootAdminController extends Controller
                 }
             }
 
+            // ── Requirement 7: Restart Patient Database Primary Key After Authorized Patient Reset ──
+            // Reset AUTO_INCREMENT outside transaction to avoid implicit DDL commits breaking the transaction wrapper.
+            $patientCounterResetFailed = false;
+            if (\Illuminate\Support\Facades\Schema::hasTable('patients')) {
+                try {
+                    \Illuminate\Support\Facades\DB::statement('ALTER TABLE patients AUTO_INCREMENT = 1');
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed to reset patients AUTO_INCREMENT counter during transaction reset: ' . $e->getMessage());
+                    $patientCounterResetFailed = true;
+                }
+            }
+
+            // ── Requirement 3: Restart Radiology Sequence After Authorized Transaction Reset ──
+            // Phase 6 Implementation: Coordinates with dedicated `radiology_sequences` table.
+            // 1. Resets the dedicated atomic counter table (radiology_sequences.current_number = 0)
+            //    so that the next generated request number is RAD-00001.
+            // 2. Resets AUTO_INCREMENT on radiology_requests outside the transaction (DDL safety).
+            // Both resets are strictly guarded by $remRad === 0 to ensure transaction records have actually been cleared.
+            $radiologyCounterResetFailed = false;
+            if (\Illuminate\Support\Facades\Schema::hasTable('radiology_requests')) {
+                // Re-verify inside a fresh read to guard against partial-clear race conditions
+                $remRad = \Illuminate\Support\Facades\DB::table('radiology_requests')->count();
+                if ($remRad === 0) {
+                    try {
+                        // Reset the dedicated atomic sequence table if present
+                        if (\Illuminate\Support\Facades\Schema::hasTable('radiology_sequences')) {
+                            \Illuminate\Support\Facades\DB::table('radiology_sequences')->where('id', 1)->update([
+                                'current_number' => 0,
+                                'updated_at'     => now(),
+                            ]);
+                            \Illuminate\Support\Facades\Log::info('Radiology dedicated sequence counter reset to 0.');
+                        }
+
+                        // Reset MySQL AUTO_INCREMENT outside transaction (DDL-safe)
+                        \Illuminate\Support\Facades\DB::statement('ALTER TABLE radiology_requests AUTO_INCREMENT = 1');
+                        \Illuminate\Support\Facades\Log::info('Radiology request AUTO_INCREMENT counter reset to 1 after authorized transaction reset.');
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::warning('Failed to reset radiology sequence counters during transaction reset: ' . $e->getMessage());
+                        $radiologyCounterResetFailed = true;
+                    }
+                } else {
+                    \Illuminate\Support\Facades\Log::warning("Radiology sequence reset skipped: {$remRad} records still present in radiology_requests. Clear the table first.");
+                    $radiologyCounterResetFailed = true;
+                }
+            }
+
+            if ($resetCounters) {
+                $additionalCounterTables = ['bills', 'appointments', 'prescriptions', 'lab_reports', 'pharmacy_sales'];
+                foreach ($additionalCounterTables as $cTbl) {
+                    if (\Illuminate\Support\Facades\Schema::hasTable($cTbl)) {
+                        try {
+                            \Illuminate\Support\Facades\DB::statement("ALTER TABLE `{$cTbl}` AUTO_INCREMENT = 1");
+                        } catch (\Throwable $e) {
+                            // ignore
+                        }
+                    }
+                }
+            }
+
             // Clear all application cache, views, route and config caches so reports and dashboards immediately reflect zero state
             try {
                 \Illuminate\Support\Facades\Cache::flush();
@@ -1665,6 +1874,12 @@ class RootAdminController extends Controller
             ]);
 
             $msg = "Reset complete. {$totalBefore} records removed across " . count($countsBefore) . " tables. Master data, users, settings, and " . ($keepFinancial ? 'financial setup ' : '') . "preserved.";
+            if ($patientCounterResetFailed || $radiologyCounterResetFailed) {
+                $failedItems = [];
+                if ($patientCounterResetFailed) $failedItems[] = 'patient ID counter';
+                if ($radiologyCounterResetFailed) $failedItems[] = 'radiology request sequence';
+                return redirect()->back()->with('warning', $msg . ' Partial Success: Transaction data was deleted successfully, but the ' . implode(' and ', $failedItems) . ' could not be reset.');
+            }
             return redirect()->back()->with('success', $msg);
 
         } catch (\Exception $e) {
@@ -1702,6 +1917,7 @@ class RootAdminController extends Controller
             foreach ($bills as $bill) {
                 $exists = \App\Models\ErpJournalEntry::where('source_module', 'billing')
                     ->where('source_id', $bill->id)
+                    ->excludingLegacyWriteOffs()
                     ->exists();
                 if (!$exists) {
                     $observer->billCreated($bill);

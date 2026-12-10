@@ -63,7 +63,7 @@
             @php
                 $outstanding = max(0, (float)$pharmacySale->total_amount - (float)$pharmacySale->paid_amount);
             @endphp
-            @if($outstanding > 0 && $pharmacySale->status !== 'cancelled' && auth()->user()->canShowAction('pharmacy_sales.collect_payment'))
+            @if($outstanding > 0 && !in_array($pharmacySale->status, ['cancelled', 'pending_approval']) && auth()->user()->canShowAction('pharmacy_sales.collect_payment'))
             <button type="button" class="btn btn-sm btn-success shadow-sm collect-payment-btn"
                     data-id="{{ $pharmacySale->id }}"
                     data-number="{{ $pharmacySale->invoice_number }}"
@@ -81,6 +81,27 @@
             </button>
         </div>
     </div>
+
+    @if($pharmacySale->status === 'pending_approval')
+        @php
+            $pendingRxReq = \App\Models\DiscountRequest::where('pharmacy_sale_id', $pharmacySale->id)->latest()->first();
+        @endphp
+        <div class="alert alert-warning shadow-sm border-0 d-flex align-items-center mb-4 d-print-none">
+            <i class="fa-solid fa-triangle-exclamation fa-2x me-3 text-warning"></i>
+            <div>
+                <h5 class="alert-heading fw-bold mb-1">Pending Discount Approval</h5>
+                <p class="mb-0">
+                    This pharmacy sale is currently <strong>Pending Discount Approval</strong>. 
+                    @if($pendingRxReq)
+                        A discount of <strong>${{ number_format($pendingRxReq->discount_amount, 2) }}</strong> ({{ $pendingRxReq->discount_percent }}%) was requested by <strong>{{ $pendingRxReq->requester?->name ?? 'Staff' }}</strong>.
+                    @else
+                        A discount of <strong>${{ number_format($pharmacySale->discount_amount, 2) }}</strong> was requested.
+                    @endif
+                    Stock has not been deducted and GL journal entries have not been posted. An authorized administrator must approve this request before dispensing or payment can proceed.
+                </p>
+            </div>
+        </div>
+    @endif
 
     <!-- ============================================================
          PRINTABLE PHARMACY RECEIPT (Benchmark Architecture & Design)
@@ -141,7 +162,11 @@
                             $pharmIsPaid    = ($pharmPaidAmt >= $pharmTotalAmt && $pharmTotalAmt > 0);
                             $pharmIsPartial = ($pharmPaidAmt > 0 && $pharmPaidAmt < $pharmTotalAmt);
                         @endphp
-                        @if($pharmIsCancelled)
+                        @if($pharmacySale->status === 'pending_approval')
+                            <span class="badge bg-warning-subtle text-warning border border-warning-subtle px-2 py-1 ms-1">
+                                Pending Approval
+                            </span>
+                        @elseif($pharmIsCancelled)
                             <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1 ms-1">
                                 Cancelled
                             </span>

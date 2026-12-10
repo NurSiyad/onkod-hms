@@ -131,7 +131,9 @@
                                             {{ $techName }}
                                         </td>
                                         <td>
-                                            @if(strtolower($report->status) == 'completed')
+                                            @if(!$report->is_released)
+                                                <span class="badge bg-warning bg-opacity-25 text-dark border border-warning" title="Awaiting billing / release by Reception"><i class="fa-solid fa-clock-rotate-left me-1"></i> Awaiting Release</span>
+                                            @elseif(strtolower($report->status) == 'completed')
                                                 <span class="badge bg-success bg-opacity-10 text-success border border-success"><i class="fa-solid fa-circle-check me-1"></i> Completed</span>
                                             @elseif(in_array(strtolower($report->status), ['in_progress', 'in progress']))
                                                 <span class="badge bg-warning bg-opacity-10 text-warning border border-warning"><i class="fa-solid fa-spinner fa-spin me-1"></i> In Progress</span>
@@ -159,6 +161,16 @@
                                         @endif
                                         @if(auth()->user()->canShowAnyAction('lab_reports.view', 'lab_reports.edit', 'lab_reports.delete'))
                                         <td class="text-end pe-4">
+                                            @if(!$report->is_released && !auth()->user()->isDoctor() && !auth()->user()->isLabTechnician())
+                                                @if($report->bill_id)
+                                                <form action="{{ route('lab_reports.release', $report->id) }}" method="POST" class="d-inline release-lab-form">
+                                                    @csrf
+                                                    <button type="button" class="btn btn-sm btn-success text-white shadow-sm release-lab-btn" title="Release to Lab"><i class="fa-solid fa-paper-plane me-1"></i> Release</button>
+                                                </form>
+                                                @else
+                                                <a href="{{ route('bills.create', array_filter(['patient_id' => $report->patient_id, 'appointment_id' => $report->appointment_id])) }}" class="btn btn-sm btn-outline-warning shadow-sm" title="Create bill before release"><i class="fa-solid fa-file-invoice-dollar me-1"></i> Bill</a>
+                                                @endif
+                                            @endif
                                             @if(auth()->user()->canShowAction('lab_reports.view'))
                                             <a href="{{ route('lab_reports.show', $report->id) }}" class="btn btn-sm btn-light border text-primary" title="View"><i class="fa-solid fa-eye"></i></a>
                                             @endif
@@ -177,6 +189,7 @@
                                                     <i class="fa-solid fa-ellipsis"></i>
                                                 </button>
                                                 <ul class="dropdown-menu dropdown-menu-end shadow-sm" style="z-index: 1050;">
+                                                    @if($report->is_released)
                                                     <li>
                                                         <button type="button" class="dropdown-item text-success open-results-btn fw-semibold"
                                                             data-report-id="{{ $report->id }}"
@@ -185,6 +198,11 @@
                                                             <i class="fa-solid fa-microscope me-2"></i> Lab Result / Summary
                                                         </button>
                                                     </li>
+                                                    @else
+                                                    <li>
+                                                        <span class="dropdown-item text-muted disabled"><i class="fa-solid fa-lock me-2"></i> Awaiting Release</span>
+                                                    </li>
+                                                    @endif
                                                 </ul>
                                             </div>
                                             @endif
@@ -610,6 +628,66 @@
     .rm-param-inputs-zone {
         width: 100%;
     }
+}
+
+/* ── Dark Mode Overrides for Lab Results Entry Modal ── */
+[data-theme="dark"] .rm-param-card {
+    background: var(--dm-surface, #1e293b);
+    border-color: var(--dm-border, #334155);
+}
+[data-theme="dark"] .rm-param-card:hover {
+    border-color: #475569;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+}
+[data-theme="dark"] .rm-param-name {
+    color: var(--dm-text, #f1f5f9);
+}
+[data-theme="dark"] .rm-param-code {
+    color: #94a3b8;
+}
+[data-theme="dark"] .rm-field-label {
+    color: #94a3b8;
+}
+[data-theme="dark"] .rm-input-wrapper .form-control,
+[data-theme="dark"] .rm-input-wrapper .form-select {
+    background-color: var(--dm-surface2, #0f172a);
+    color: var(--dm-text, #f1f5f9);
+    border-color: var(--dm-border, #334155);
+}
+[data-theme="dark"] .rm-section-group-card {
+    background: #1e293b;
+    border-top-color: #334155;
+    border-bottom-color: #334155;
+    border-left-color: #94a3b8;
+}
+[data-theme="dark"] .rm-section-group-name {
+    color: #f1f5f9;
+}
+[data-theme="dark"] #resultsModal .modal-content {
+    background-color: var(--dm-surface, #1e293b);
+    color: var(--dm-text, #f1f5f9);
+}
+[data-theme="dark"] #resultsModal .modal-body {
+    background-color: var(--dm-surface, #1e293b);
+}
+[data-theme="dark"] #resultsModal .modal-footer {
+    background-color: var(--dm-surface, #1e293b);
+    border-color: var(--dm-border, #334155);
+}
+[data-theme="dark"] #resultsModal .bg-light {
+    background-color: var(--dm-surface2, #0f172a) !important;
+    border-color: var(--dm-border, #334155) !important;
+    color: var(--dm-text, #f1f5f9) !important;
+}
+[data-theme="dark"] #resultsModal .bg-light .fw-bold,
+[data-theme="dark"] #resultsModal .bg-light .fw-semibold {
+    color: var(--dm-text, #f1f5f9);
+}
+[data-theme="dark"] #resultsModal .form-control,
+[data-theme="dark"] #resultsModal .form-select {
+    background-color: var(--dm-surface2, #0f172a);
+    color: var(--dm-text, #f1f5f9);
+    border-color: var(--dm-border, #334155);
 }
 </style>
 @endsection
@@ -1047,6 +1125,28 @@ $(document).ready(function() {
 
     $('#rm_save_btn').on('click', function() { saveResults(false); });
     $('#rm_save_print_btn').on('click', function() { saveResults(true); });
+
+    $(document).on('click', '.release-lab-btn', function(e) {
+        e.preventDefault();
+        const btn = $(this);
+        const form = btn.closest('form');
+        if (btn.data('submitting')) return;
+        Swal.fire({
+            title: 'Release Laboratory Request?',
+            text: 'Are you sure you want to release this laboratory request to the Laboratory Technician?',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Yes, Release',
+            cancelButtonText: 'Cancel',
+            confirmButtonColor: '#198754',
+            cancelButtonColor: '#6c757d',
+        }).then((result) => {
+            if (result.isConfirmed) {
+                btn.data('submitting', true).prop('disabled', true).html('<i class="fa-solid fa-spinner fa-spin me-1"></i> Releasing...');
+                form.submit();
+            }
+        });
+    });
 });
 </script>
 @endpush

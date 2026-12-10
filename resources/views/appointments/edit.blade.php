@@ -13,6 +13,65 @@
         </div>
     </div>
 
+    @php
+        $existingBill = $existingBill ?? ($appointment->card_fee_bill ?? $appointment->bills()->latest()->first());
+        $billPaid     = $existingBill ? (float)$existingBill->paid_amount : 0;
+        $billDiscount = $existingBill ? (float)$existingBill->discount    : 0;
+        $billDiscountAcc = $existingBill ? $existingBill->discount_account_id : null;
+        $billTotal    = $existingBill ? (float)$existingBill->total        : 0;
+        $billStatus   = $existingBill ? $existingBill->payment_status : null;
+        $hasApprovedDiscount = $hasApprovedDiscount ?? ($existingBill ? \App\Models\DiscountRequest::where('bill_id', $existingBill->id)->where('status', 'approved')->exists() : false);
+        $pendingDiscountRequest = $pendingDiscountRequest ?? ($existingBill ? \App\Models\DiscountRequest::where('bill_id', $existingBill->id)->where('status', 'pending')->latest('id')->first() : null);
+        $isPendingApproval = $hasPendingDiscount ?? (!$hasApprovedDiscount && $existingBill && ($billStatus === 'pending_approval' || $pendingDiscountRequest !== null));
+        $isProtectedBill = $isProtectedAppointmentBill ?? ($existingBill && $existingBill->isProtectedAppointmentDiscountBill());
+        $displayedDiscount = $isPendingApproval && $pendingDiscountRequest ? (float)$pendingDiscountRequest->discount_amount : $billDiscount;
+        $displayedDiscountAcc = $isPendingApproval && $pendingDiscountRequest ? $pendingDiscountRequest->discount_account_id : $billDiscountAcc;
+        $isThreeFieldLocked = $isProtectedBill || $hasApprovedDiscount;
+        $isPaymentLifecycleLocked = $isPendingApproval || ($existingBill && ($billPaid > 0 || in_array($billStatus, ['pending_approval', 'rejected', 'cancelled'], true)));
+        $displayedAccountId = $existingBill?->account_id ?? $appointment->account_id;
+        $maxCollectibleOnEdit = $existingBill ? (float) $existingBill->patient_balance : null;
+    @endphp
+
+    @if($hasApprovedDiscount)
+    <div class="alert alert-info border-info d-flex align-items-center mb-4 shadow-sm" role="alert">
+        <i class="fa-solid fa-lock fa-2x me-3 text-info"></i>
+        <div>
+            <h5 class="alert-heading fw-bold mb-1">Approved Discount — Protected Fields Locked</h5>
+            <p class="mb-0">
+                Patient Name, Card Fee, and Discount are locked for this Appointment Bill.
+                @if($isPaymentLifecycleLocked)
+                    Payment receipts are governed by the Bill Payment History Ledger.
+                @else
+                    Initial payment collection remains available until the first payment is recorded.
+                @endif
+                Other permitted appointment fields and Discount Account remain editable.
+            </p>
+        </div>
+    </div>
+    @elseif($isPendingApproval)
+    <div class="alert alert-warning border-warning d-flex align-items-center mb-4 shadow-sm" role="alert">
+        <i class="fa-solid fa-triangle-exclamation fa-2x me-3 text-warning"></i>
+        <div>
+            <h5 class="alert-heading fw-bold mb-1">Discount Authorization Approval Pending</h5>
+            <p class="mb-0">A consultation fee discount request is pending authorization approval. Patient Name, Card Fee, and Discount remain locked, and payment collection is paused until review. Other permitted appointment details and Discount Account remain editable.</p>
+        </div>
+    </div>
+    @elseif($isProtectedBill)
+    <div class="alert alert-secondary border-secondary d-flex align-items-center mb-4 shadow-sm" role="alert">
+        <i class="fa-solid fa-shield-halved fa-2x me-3 text-secondary"></i>
+        <div>
+            <h5 class="alert-heading fw-bold mb-1">Protected Appointment Bill Policy Active</h5>
+            <p class="mb-0">Patient Name, Card Fee, and Discount are permanently locked for this Appointment Bill. Other permitted appointment fields remain editable.</p>
+        </div>
+    </div>
+    @endif
+
+    @if(session('error'))
+    <div class="alert alert-danger alert-dismissible fade show shadow-sm">
+        {{ session('error') }}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+    @endif
     @if($errors->any())
     <div class="alert alert-danger alert-dismissible fade show">
         <ul class="mb-0">@foreach($errors->all() as $e)<li>{{ $e }}</li>@endforeach</ul>
@@ -22,7 +81,7 @@
 
     <div class="card shadow-sm border-0 rounded-3">
         <div class="card-body p-4">
-            <form action="{{ route('appointments.update', $appointment) }}" method="POST">
+            <form action="{{ route('appointments.update', $appointment) }}" method="POST" id="editAppointmentForm">
                 @csrf @method('PUT')
                 <div class="row g-4">
 
@@ -59,11 +118,19 @@
 
                     {{-- Patient --}}
                     <div class="col-md-6">
-                        <label class="form-label fw-bold">Patient <span class="text-danger">*</span></label>
-                        <select name="patient_id" class="form-select @error('patient_id') is-invalid @enderror" required>
+                        <label class="form-label fw-bold">
+                            Patient <span class="text-danger">*</span>
+                            @if($isThreeFieldLocked)
+                                <span class="badge bg-secondary ms-1" style="font-size:0.7rem;">Locked (Protected Policy)</span>
+                            @endif
+                        </label>
+                        @if($isThreeFieldLocked)
+                            <input type="hidden" name="patient_id" value="{{ $appointment->patient_id }}">
+                        @endif
+                        <select name="patient_id" class="form-select @error('patient_id') is-invalid @enderror {{ $isThreeFieldLocked ? 'bg-light' : '' }}" {{ $isThreeFieldLocked ? 'disabled' : 'required' }}>
                             <option value="">Select Patient...</option>
                             @foreach($patients as $patient)
-                                <option value="{{ $patient->id }}" {{ old('patient_id', $appointment->patient_id) == $patient->id ? 'selected' : '' }}>
+                                <option value="{{ $patient->id }}" {{ ($isThreeFieldLocked ? $appointment->patient_id : old('patient_id', $appointment->patient_id)) == $patient->id ? 'selected' : '' }}>
                                     {{ $patient->first_name }} {{ $patient->last_name }} &mdash; PT-{{ str_pad($patient->id, 5, '0', STR_PAD_LEFT) }}
                                 </option>
                             @endforeach
@@ -108,73 +175,118 @@
                     </div>
 
                     {{-- Card Fee --}}
-                    <div class="col-md-4">
-                        <label class="form-label fw-bold">Card / Consultation Fee ($)</label>
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold">Card / Fee ($)</label>
                         <div class="input-group">
                             <span class="input-group-text text-muted"><i class="fa-solid fa-dollar-sign"></i></span>
-                            <input type="number" step="0.01" name="card_fee" id="card_fee_input" class="form-control @error('card_fee') is-invalid @enderror" value="{{ old('card_fee', $appointment->card_fee) }}" min="0" placeholder="0.00">
+                            <input type="number" step="0.01" name="card_fee" id="card_fee_input" class="form-control @error('card_fee') is-invalid @enderror {{ $isThreeFieldLocked ? 'bg-light' : '' }}" value="{{ $isThreeFieldLocked ? number_format((float)$appointment->card_fee, 2, '.', '') : old('card_fee', $appointment->card_fee) }}" min="0" placeholder="0.00" {{ $isThreeFieldLocked ? 'disabled' : '' }}>
                         </div>
-                        <div class="form-text text-muted">Total consultation invoice amount.</div>
+                        <div class="form-text text-muted">{{ $isThreeFieldLocked ? 'Locked on protected Appointment Bill.' : 'Total consultation fee.' }}</div>
                         @error('card_fee')<div class="text-danger small">{{ $message }}</div>@enderror
                     </div>
 
+                    {{-- Discount --}}
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold">Discount ($) <span class="text-muted fw-normal small">(Optional)</span></label>
+                        <div class="input-group">
+                            <span class="input-group-text text-muted"><i class="fa-solid fa-tag"></i></span>
+                            <input type="number" step="0.01" name="discount" id="discount_input" class="form-control @error('discount') is-invalid @enderror {{ $isThreeFieldLocked ? 'bg-light' : '' }}" value="{{ $isThreeFieldLocked ? number_format((float)$displayedDiscount, 2, '.', '') : old('discount', $displayedDiscount) }}" min="0" placeholder="0.00" {{ $isThreeFieldLocked ? 'disabled' : '' }}>
+                        </div>
+                        <div class="form-text text-muted">{{ $isThreeFieldLocked ? 'Locked on protected Appointment Bill.' : 'Subject to authorization limits.' }}</div>
+                        @error('discount')<div class="text-danger small">{{ $message }}</div>@enderror
+                    </div>
+
                     {{-- Amount Paid Now --}}
-                    @php
-                        $existingBill = $appointment->bills()->latest()->first();
-                        $billPaid     = $existingBill ? $existingBill->paid_amount : 0;
-                        $billTotal    = $existingBill ? $existingBill->total        : 0;
-                        $billStatus   = $existingBill ? $existingBill->payment_status : null;
-                    @endphp
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <label class="form-label fw-bold">Amount Paid Now ($)</label>
                         <div class="input-group">
                             <span class="input-group-text text-muted"><i class="fa-solid fa-money-bill-wave"></i></span>
                             <input type="number" step="0.01" name="paid_amount" id="paid_amount_input"
-                                   class="form-control @error('paid_amount') is-invalid @enderror"
-                                   value="{{ old('paid_amount', $billPaid) }}" min="0" placeholder="0.00">
+                                   class="form-control @error('paid_amount') is-invalid @enderror {{ $isPaymentLifecycleLocked ? 'bg-light' : '' }}"
+                                   value="{{ $isPaymentLifecycleLocked ? number_format((float)$billPaid, 2, '.', '') : old('paid_amount', $billPaid) }}" min="0" placeholder="0.00" {{ $isPaymentLifecycleLocked ? 'disabled' : '' }}>
                         </div>
                         @if($existingBill)
                             <div class="form-text">
                                 @if($billStatus === 'paid')
                                     <span class="badge bg-success">Fully Paid</span>
                                 @elseif($billStatus === 'partial')
-                                    <span class="badge bg-warning text-dark">Partial — ${{ number_format($billTotal - $billPaid, 2) }} remaining</span>
+                                    @if($existingBill->is_insured)
+                                        <span class="badge bg-warning text-dark">Partial — Patient Remaining: ${{ number_format($existingBill->patient_balance, 2) }} | Insurer Remaining: ${{ number_format($existingBill->insurer_balance, 2) }}</span>
+                                    @else
+                                        <span class="badge bg-warning text-dark">Partial — ${{ number_format($billTotal - $billPaid, 2) }} remaining</span>
+                                    @endif
+                                @elseif($billStatus === 'pending_approval')
+                                    <span class="badge bg-warning text-dark">Pending Authorization Approval</span>
+                                @elseif($billStatus === 'rejected')
+                                    <span class="badge bg-secondary">Rejected</span>
                                 @else
-                                    <span class="badge bg-danger">Unpaid — ${{ number_format($billTotal, 2) }} outstanding</span>
+                                    @if($existingBill->is_insured)
+                                        <span class="badge bg-danger">Unpaid — Patient Due: ${{ number_format($existingBill->patient_balance, 2) }} | Insurer Due: ${{ number_format($existingBill->insurer_balance, 2) }}</span>
+                                    @else
+                                        <span class="badge bg-danger">Unpaid — ${{ number_format($billTotal, 2) }} outstanding</span>
+                                    @endif
                                 @endif
-                                <span class="ms-1 text-muted small">(from existing bill)</span>
+                                @if($isPaymentLifecycleLocked)
+                                    <span class="ms-1 text-muted small">(managed via Bill Ledger)</span>
+                                @endif
                             </div>
                         @else
-                            <div class="form-text text-muted">0 = Unpaid / Record Later. Full fee = Paid. Less = Partial.</div>
+                            <div class="form-text text-muted">0 = Unpaid. Full fee = Paid.</div>
                         @endif
                         @error('paid_amount')<div class="text-danger small">{{ $message }}</div>@enderror
+                    </div>
+
+                    {{-- Discount Expense Account --}}
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold">Discount Account</label>
+                        <select name="discount_account_id" id="discount_account_select" class="form-select">
+                            <option value="">Default Discount Account</option>
+                            @foreach($discountAccounts ?? [] as $acc)
+                                <option value="{{ $acc->id }}" {{ old('discount_account_id', $displayedDiscountAcc) == $acc->id ? 'selected' : '' }}>
+                                    {{ $acc->name }} ({{ $acc->code ?? $acc->account_code ?? 'Acc' }})
+                                </option>
+                            @endforeach
+                        </select>
+                        <div class="form-text text-muted">GL account for discount.</div>
+                        @error('discount_account_id')<div class="text-danger small">{{ $message }}</div>@enderror
                     </div>
 
                     {{-- Payment Method --}}
                     <div class="col-md-4" id="payment_method_wrap" style="display:none">
                         <label class="form-label fw-bold">Payment Method</label>
-                        <select name="payment_method" id="payment_method_select" class="form-select @error('payment_method') is-invalid @enderror">
-                            <option value="cash"          {{ old('payment_method', 'cash') === 'cash'          ? 'selected' : '' }}>Cash</option>
-                            <option value="card"          {{ old('payment_method') === 'card'          ? 'selected' : '' }}>Card</option>
-                            <option value="bank_transfer" {{ old('payment_method') === 'bank_transfer' ? 'selected' : '' }}>Bank Transfer</option>
-                            <option value="insurance"     {{ old('payment_method') === 'insurance'     ? 'selected' : '' }}>Insurance</option>
+                        <select name="payment_method" id="payment_method_select" class="form-select @error('payment_method') is-invalid @enderror {{ $isPaymentLifecycleLocked ? 'bg-light' : '' }}" {{ $isPaymentLifecycleLocked ? 'disabled' : '' }}>
+                            <option value="cash"          {{ old('payment_method', $existingBill->payment_method ?? 'cash') === 'cash'          ? 'selected' : '' }}>Cash</option>
+                            <option value="card"          {{ old('payment_method', $existingBill->payment_method ?? '') === 'card'          ? 'selected' : '' }}>Card</option>
+                            <option value="bank_transfer" {{ old('payment_method', $existingBill->payment_method ?? '') === 'bank_transfer' ? 'selected' : '' }}>Bank Transfer</option>
+                            <option value="insurance"     {{ old('payment_method', $existingBill->payment_method ?? '') === 'insurance'     ? 'selected' : '' }}>Insurance</option>
                         </select>
                         @error('payment_method')<div class="invalid-feedback">{{ $message }}</div>@enderror
                     </div>
 
                     {{-- Destination Account --}}
-                    <div class="col-md-8">
+                    <div class="col-md-5">
                         <label class="form-label fw-bold" id="account_label">Destination Financial Account <span class="text-muted fw-normal small">(Optional)</span></label>
-                        <select name="account_id" id="account_select" class="form-select">
+                        <select name="account_id" id="account_select" class="form-select {{ $isPaymentLifecycleLocked ? 'bg-light' : '' }}" {{ $isPaymentLifecycleLocked ? 'disabled' : '' }}>
                             <option value="">No Account / Record Later</option>
                             @foreach($accounts as $acc)
-                                <option value="{{ $acc->id }}" {{ old('account_id', $appointment->account_id) == $acc->id ? 'selected' : '' }}>
+                                <option value="{{ $acc->id }}" {{ old('account_id', $displayedAccountId) == $acc->id ? 'selected' : '' }}>
                                     {{ $acc->name }} &mdash; Balance: ${{ number_format($acc->balance, 2) }}
                                 </option>
                             @endforeach
                         </select>
-                        <div class="form-text" id="account_help_text">Optional. Required if Amount Paid Now is greater than 0.</div>
+                        <div class="form-text" id="account_help_text">{{ $isPaymentLifecycleLocked ? 'Managed via Bill Payment History Ledger.' : 'Optional. Required if Amount Paid Now is greater than 0.' }}</div>
                         @error('account_id')<div class="text-danger small">{{ $message }}</div>@enderror
+                    </div>
+
+                    {{-- Optional Receipt Voucher (RV #) for Initial Payment --}}
+                    <div class="col-md-3" id="rv_number_wrap" style="{{ $isPaymentLifecycleLocked ? 'display:none' : '' }}">
+                        <label class="form-label fw-bold">Receipt / RV # <span class="text-muted fw-normal small">(Optional)</span></label>
+                        <input type="text" name="rv_number" id="rv_number_input"
+                               class="form-control @error('rv_number') is-invalid @enderror"
+                               value="{{ old('rv_number') }}"
+                               placeholder="Auto if blank"
+                               {{ $isPaymentLifecycleLocked ? 'disabled' : '' }}>
+                        @error('rv_number')<div class="invalid-feedback">{{ $message }}</div>@enderror
                     </div>
 
                     {{-- Notes --}}
@@ -214,19 +326,32 @@ document.getElementById('staffSelect').addEventListener('change', function () {
     }
 });
 
-// Flexible payment UI (same as create form)
+// Flexible payment UI (skipped when payment lifecycle controls are locked)
 $(document).ready(function() {
+    const isPaymentLifecycleLocked = {{ $isPaymentLifecycleLocked ? 'true' : 'false' }};
+    const billMaxPayable = {{ $maxCollectibleOnEdit !== null ? number_format($maxCollectibleOnEdit, 2, '.', '') : 'null' }};
+    if (isPaymentLifecycleLocked) {
+        return;
+    }
+
     function updatePaymentUI() {
         const fee  = parseFloat($('#card_fee_input').val())    || 0;
-        const paid = parseFloat($('#paid_amount_input').val()) || 0;
+        const disc = parseFloat($('#discount_input').val())    || 0;
+        const net  = billMaxPayable !== null ? billMaxPayable : Math.max(0, fee - disc);
+        let paid = parseFloat($('#paid_amount_input').val()) || 0;
         const $methodWrap = $('#payment_method_wrap');
+        const $rvWrap     = $('#rv_number_wrap');
         const $acctLabel  = $('#account_label');
         const $acctHelp   = $('#account_help_text');
 
-        if (fee > 0 && paid > fee) {
-            $('#paid_amount_input').val(fee.toFixed(2));
+        if (paid > net) {
+            $('#paid_amount_input').val(net.toFixed(2));
+            paid = net;
         }
-        $methodWrap.toggle(fee > 0 && paid > 0);
+        $methodWrap.toggle(paid > 0);
+        if ($rvWrap.length) {
+            $rvWrap.toggle(paid > 0);
+        }
 
         if (paid > 0) {
             $acctLabel.html('Destination Financial Account <span class="text-danger">*</span>');
@@ -239,12 +364,14 @@ $(document).ready(function() {
         }
     }
 
-    $('#card_fee_input, #paid_amount_input').on('input change', updatePaymentUI);
+    $('#card_fee_input, #discount_input, #paid_amount_input').on('input change', updatePaymentUI);
     updatePaymentUI();
 
     $('form').on('submit', function(e) {
         const paid = parseFloat($('#paid_amount_input').val()) || 0;
         const fee  = parseFloat($('#card_fee_input').val())    || 0;
+        const disc = parseFloat($('#discount_input').val())    || 0;
+        const net  = billMaxPayable !== null ? billMaxPayable : Math.max(0, fee - disc);
         const acct = $('#account_select').val();
         if (paid > 0 && !acct) {
             e.preventDefault();
@@ -253,10 +380,10 @@ $(document).ready(function() {
                 confirmButtonColor: '#d32f2f' });
             return false;
         }
-        if (fee > 0 && paid > fee) {
+        if (paid > net) {
             e.preventDefault();
             Swal.fire({ icon: 'error', title: 'Invalid Amount',
-                text: 'Amount Paid Now cannot exceed the Consultation Fee.',
+                text: 'Amount Paid Now cannot exceed the collectible patient balance ($' + net.toFixed(2) + ').',
                 confirmButtonColor: '#d32f2f' });
             return false;
         }

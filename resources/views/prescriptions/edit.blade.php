@@ -117,7 +117,22 @@
                                             </select>
                                             <input type="text" class="form-control form-control-sm mt-1 rx-freq-custom {{ $isCustomFreq ? '' : 'd-none' }}" placeholder="Enter frequency..." maxlength="100" value="{{ $isCustomFreq ? $rxItem->frequency : '' }}">
                                         </td>
-                                        <td><input type="text" class="form-control form-control-sm" name="items[{{ $idx }}][route_instruction]" placeholder="e.g. Oral – After meals" maxlength="255" value="{{ $rxItem->route_instruction ?? '' }}"></td>
+                                        @php
+                                            $stdRoutes = ['Oral', 'IV', 'IM', 'SC', 'Topical', 'Inhalation', 'Sublingual', 'Rectal', 'Ophthalmic', 'Otic', 'Nasal', 'Transdermal'];
+                                            $currRoute = $rxItem->route_instruction ?? '';
+                                            $isCustomRoute = !empty($currRoute) && !in_array($currRoute, $stdRoutes);
+                                        @endphp
+                                        <td>
+                                            <select class="form-select form-select-sm rx-route-select" name="items[{{ $idx }}][route_instruction]">
+                                                <option value="">Select route...</option>
+                                                @foreach($stdRoutes as $rt)
+                                                    <option value="{{ $rt }}" {{ $currRoute === $rt ? 'selected' : '' }}>{{ $rt }}</option>
+                                                @endforeach
+                                                @if($isCustomRoute)
+                                                    <option value="{{ $currRoute }}" selected>{{ $currRoute }} (Historical)</option>
+                                                @endif
+                                            </select>
+                                        </td>
                                         <td class="text-center">
                                             <button type="button" class="btn btn-sm btn-outline-danger rx-remove-row" title="Remove row"><i class="fa-solid fa-times"></i></button>
                                         </td>
@@ -213,6 +228,22 @@ $(document).ready(function() {
         <option value="_custom">Custom...</option>
     `;
 
+    const ROUTE_OPTIONS = `
+        <option value="">Select route...</option>
+        <option value="Oral">Oral</option>
+        <option value="IV">IV</option>
+        <option value="IM">IM</option>
+        <option value="SC">SC</option>
+        <option value="Topical">Topical</option>
+        <option value="Inhalation">Inhalation</option>
+        <option value="Sublingual">Sublingual</option>
+        <option value="Rectal">Rectal</option>
+        <option value="Ophthalmic">Ophthalmic</option>
+        <option value="Otic">Otic</option>
+        <option value="Nasal">Nasal</option>
+        <option value="Transdermal">Transdermal</option>
+    `;
+
     // Build medicine dropdown options from medicines PHP collection
     const MED_OPTIONS_HTML = `
         <option value="">Search medicine...</option>
@@ -294,7 +325,11 @@ $(document).ready(function() {
                     <select class="form-select form-select-sm rx-freq-select" name="items[${idx}][frequency]">${FREQ_OPTIONS}</select>
                     <input type="text" class="form-control form-control-sm mt-1 rx-freq-custom d-none" placeholder="Enter frequency..." maxlength="100">
                 </td>
-                <td><input type="text" class="form-control form-control-sm" name="items[${idx}][route_instruction]" placeholder="e.g. Oral – After meals" maxlength="255"></td>
+                <td>
+                    <select class="form-select form-select-sm rx-route-select" name="items[${idx}][route_instruction]">
+                        ${ROUTE_OPTIONS}
+                    </select>
+                </td>
                 <td class="text-center">
                     <button type="button" class="btn btn-sm btn-outline-danger rx-remove-row" title="Remove row"><i class="fa-solid fa-times"></i></button>
                 </td>

@@ -27,6 +27,7 @@
                                 <th>Patient</th>
                                 <th>Date</th>
                                 <th>Total</th>
+                                <th>Discount</th>
                                 <th>Paid</th>
                                 <th>Rest</th>
                                 <th>Account</th>
@@ -41,8 +42,10 @@
                              @php
                                  $paidAmt  = floatval($sale->paid_amount ?? 0);
                                  $totalAmt = floatval($sale->total_amount ?? 0);
+                                 $discAmt  = floatval($sale->discount_amount ?? 0);
                                  $restAmt  = max(0, $totalAmt - $paidAmt);
                                  $isCancelled = ($sale->status === 'cancelled');
+                                 $isPendingApproval = ($sale->status === 'pending_approval');
                                  $isPaid   = ($paidAmt >= $totalAmt && $totalAmt > 0);
                                  $isPartial = ($paidAmt > 0 && $paidAmt < $totalAmt);
                              @endphp
@@ -51,6 +54,16 @@
                                  <td>{{ $sale->patient ? $sale->patient->first_name . ' ' . $sale->patient->last_name : 'Walk-in' }}</td>
                                  <td>{{ \Carbon\Carbon::parse($sale->sale_date)->format('M d, Y') }}</td>
                                  <td class="fw-bold">${{ number_format($sale->total_amount, 2) }}</td>
+                                 <td>
+                                     @if($isCancelled || $discAmt <= 0)
+                                         <span class="text-muted">&mdash;</span>
+                                     @elseif($isPendingApproval)
+                                         <span class="text-warning fw-semibold">${{ number_format($discAmt, 2) }}</span>
+                                         <span class="badge bg-warning bg-opacity-10 text-dark border border-warning ms-1">Pending Approval</span>
+                                     @else
+                                         <span class="text-success fw-semibold">${{ number_format($discAmt, 2) }}</span>
+                                     @endif
+                                 </td>
                                  <td class="text-success fw-semibold">${{ number_format($paidAmt, 2) }}</td>
                                  <td class="text-danger fw-semibold">${{ number_format($restAmt, 2) }}</td>
                                  <td>
